@@ -15,6 +15,7 @@ import com.example.domain.model.QuestionBankItem
 import com.example.domain.model.StudyAnalysisReport
 import com.example.domain.repository.SettingsRepository
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.AspectRatio
@@ -83,10 +84,21 @@ class AiServiceManager(
         else -> ThinkingLevel.LOW
     }
 
+    private fun ensureFirebaseInitialized() {
+        if (runCatching { FirebaseApp.getInstance() }.isFailure) {
+            throw IllegalStateException(
+                "Firebase is not initialized in this APK (app/google-services.json was missing when built). " +
+                    "Download the APK from AI Studio, add GOOGLE_SERVICES_JSON to GitHub Actions secrets and rebuild, " +
+                    "or switch to Custom OpenAI-Compatible API in Settings."
+            )
+        }
+    }
+
     private fun createGeminiModel(
         modelName: String,
         systemPrompt: String? = null
     ): GenerativeModel {
+        ensureFirebaseInitialized()
         val level = thinkingLevelForModel(modelName)
         return Firebase.ai.generativeModel(
             modelName = modelName,
@@ -305,6 +317,7 @@ class AiServiceManager(
                 )
 
                 fun createStructuredModel(modelName: String, level: ThinkingLevel): GenerativeModel {
+                    ensureFirebaseInitialized()
                     return Firebase.ai.generativeModel(
                         modelName = modelName,
                         generationConfig = generationConfig {
@@ -469,6 +482,7 @@ class AiServiceManager(
                 )
 
                 fun createModel(modelName: String, level: ThinkingLevel): GenerativeModel {
+                    ensureFirebaseInitialized()
                     return Firebase.ai.generativeModel(
                         modelName = modelName,
                         generationConfig = generationConfig {
@@ -746,6 +760,7 @@ class AiServiceManager(
         checkUsageLimit(settings)
 
         val model by lazy {
+            ensureFirebaseInitialized()
             Firebase.ai.generativeModel(
                 modelName = IMAGE_MODEL_NAME,
                 generationConfig = generationConfig {
@@ -781,6 +796,7 @@ class AiServiceManager(
         checkUsageLimit(settings)
 
         val model by lazy {
+            ensureFirebaseInitialized()
             Firebase.ai.generativeModel(
                 modelName = IMAGE_MODEL_NAME,
                 generationConfig = generationConfig {
