@@ -20,15 +20,14 @@ sealed interface AuthGateState {
 
 /**
  * Root authentication ViewModel observing FirebaseAuth state and coordinating
- * silent startup auto-sign-in and mandatory interactive Google Sign-In before
- * granting access to the main study navigation interface.
+ * background silent sign-in and optional interactive Google Sign-In for Cloud Sync.
  */
 class AuthViewModel : ViewModel() {
 
     private val auth: FirebaseAuth = Firebase.auth
 
     private val _gateState = MutableStateFlow<AuthGateState>(
-        auth.currentUser?.let { AuthGateState.Authenticated(it) } ?: AuthGateState.CheckingSession
+        auth.currentUser?.let { AuthGateState.Authenticated(it) } ?: AuthGateState.SignedOut()
     )
     val gateState: StateFlow<AuthGateState> = _gateState.asStateFlow()
 
@@ -36,8 +35,11 @@ class AuthViewModel : ViewModel() {
         val user = firebaseAuth.currentUser
         if (user != null) {
             _gateState.value = AuthGateState.Authenticated(user)
-        } else if (_gateState.value !is AuthGateState.CheckingSession) {
-            _gateState.value = AuthGateState.SignedOut()
+        } else {
+            val current = _gateState.value
+            if (current is AuthGateState.Authenticated) {
+                _gateState.value = AuthGateState.SignedOut()
+            }
         }
     }
 

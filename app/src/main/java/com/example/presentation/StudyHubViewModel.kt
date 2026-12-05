@@ -5,8 +5,8 @@ import androidx.lifecycle.viewModelScope
 import com.example.core.OfflinePdfEngine
 import com.example.data.catalog.AuAcademicCatalog
 import com.example.data.firebase.AiTutorService
-import com.example.data.firebase.FirestoreStudyRepository
 import com.example.data.firebase.GeneratedStarQuestion
+import com.example.domain.repository.StudyDataRepository
 import com.example.data.firebase.SolvedPaperQa
 import com.example.domain.model.AcademicSubject
 import com.example.domain.model.BookmarkDoc
@@ -52,9 +52,12 @@ data class ActivePdfState(
 )
 
 class StudyHubViewModel(
-    private val repository: FirestoreStudyRepository,
+    private val repository: StudyDataRepository,
     val pdfEngine: OfflinePdfEngine
 ) : ViewModel() {
+
+    val isCloudSynced: Boolean
+        get() = repository.isCloudSynced
 
     private val _snackbarMessage = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbarMessage: SharedFlow<String> = _snackbarMessage.asSharedFlow()
@@ -296,7 +299,8 @@ class StudyHubViewModel(
                 existingBookmarkDocId = existing?.docId
             )
             res.onSuccess { saved ->
-                _snackbarMessage.tryEmit(if (saved) "Bookmarked to cloud" else "Removed from bookmarks")
+                val target = if (isCloudSynced) "cloud" else "device"
+                _snackbarMessage.tryEmit(if (saved) "Bookmarked to $target" else "Removed from bookmarks")
             }.onFailure { err ->
                 _snackbarMessage.tryEmit(err.localizedMessage ?: "Bookmark update failed")
             }
@@ -339,7 +343,8 @@ class StudyHubViewModel(
                 longAnswer = longAnswer
             )
             res.onSuccess {
-                _snackbarMessage.tryEmit("Saved bilingual AI note to Firestore")
+                val target = if (isCloudSynced) "cloud" else "device"
+                _snackbarMessage.tryEmit("Saved bilingual AI note to $target")
             }.onFailure { err ->
                 _snackbarMessage.tryEmit(err.localizedMessage ?: "Could not save note")
             }
@@ -612,7 +617,8 @@ class StudyHubViewModel(
                 solutionsJson = json
             )
             res.onSuccess {
-                _snackbarMessage.tryEmit("Saved AI-solved paper (${solutions.size} answers) to cloud")
+                val target = if (isCloudSynced) "cloud" else "device"
+                _snackbarMessage.tryEmit("Saved AI-solved paper (${solutions.size} answers) to $target")
             }.onFailure { err ->
                 _snackbarMessage.tryEmit(err.localizedMessage ?: "Failed to save solved paper")
             }
@@ -672,7 +678,13 @@ class StudyHubViewModel(
                 examTip = examTip
             )
             res.onSuccess {
-                _snackbarMessage.tryEmit("Published peer note to R${subject.regulation} community")
+                _snackbarMessage.tryEmit(
+                    if (isCloudSynced) {
+                        "Published peer note to R${subject.regulation} community"
+                    } else {
+                        "Saved study note on device (sign in anytime for cloud sync)"
+                    }
+                )
             }.onFailure { err ->
                 _snackbarMessage.tryEmit(err.localizedMessage ?: "Could not publish note")
             }

@@ -444,7 +444,7 @@ private fun SubjectNotesTab(
                                     ) {
                                         Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.size(6.dp))
-                                        Text("Save to My Cloud Notes")
+                                        Text("Save to My Notes")
                                     }
                                 }
                             }
@@ -455,11 +455,11 @@ private fun SubjectNotesTab(
             }
         }
 
-        // Student's Saved Cloud AI Notes for this Subject
+        // Student's Saved AI Notes for this Subject
         if (savedAiNotes.isNotEmpty()) {
             item {
                 Text(
-                    text = "My Saved Cloud Notes (${savedAiNotes.size})",
+                    text = "My Saved AI Notes (${savedAiNotes.size})",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )

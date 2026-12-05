@@ -66,9 +66,12 @@ import com.example.core.StudyTtsController
 import com.example.core.configureAppCheck
 import com.example.data.catalog.AuAcademicCatalog
 import com.example.data.firebase.FirestoreStudyRepository
+import com.example.data.firebase.attemptAutoSignIn
 import com.example.data.firebase.signOutUser
+import com.example.data.local.LocalStudyRepository
 import com.example.domain.model.MockTestDoc
 import com.example.domain.model.UserProfileDoc
+import com.example.domain.repository.StudyDataRepository
 import com.example.presentation.AiTutorViewModel
 import com.example.presentation.AuthGateState
 import com.example.presentation.AuthViewModel
@@ -147,15 +150,41 @@ private fun AuStudyHubRoot(
     themeMode: ThemeMode,
     onChangeThemeMode: (ThemeMode) -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
     val authViewModel: AuthViewModel = viewModel()
     val gateState by authViewModel.gateState.collectAsStateWithLifecycle()
 
+    val signedInUser = (gateState as? AuthGateState.Authenticated)?.user ?: Firebase.auth.currentUser
+    val isSignedIn = signedInUser != null
+    var showAuthScreen by rememberSaveable { mutableStateOf(false) }
+
+    // Non-blocking background silent sign-in: never blocks app entry if offline or unconfigured
+    LaunchedEffect(Unit) {
+        if (Firebase.auth.currentUser == null) {
+            attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                onAuthSuccess = authViewModel::onInteractiveSignInSuccess,
+                onUnauthenticated = authViewModel::onSilentCheckCompletedUnauthenticated,
+                scope = scope
+            )
+        }
+    }
+
+    LaunchedEffect(isSignedIn) {
+        if (isSignedIn) {
+            showAuthScreen = false
+        }
+    }
+
     Crossfade(
-        targetState = gateState is AuthGateState.Authenticated,
-        animationSpec = tween(durationMillis = 280),
+        targetState = showAuthScreen && !isSignedIn,
+        animationSpec = tween(durationMillis = 260),
         label = "auth_root_transition"
-    ) { isAuthenticated ->
-        if (!isAuthenticated) {
+    ) { showingSignIn ->
+        if (showingSignIn) {
             AuthScreen(
                 gateState = gateState,
                 onSilentCheckUnauthenticated = authViewModel::onSilentCheckCompletedUnauthenticated,
@@ -163,30 +192,35 @@ private fun AuStudyHubRoot(
                 onSignInSuccess = authViewModel::onInteractiveSignInSuccess,
                 onSignInCancelled = authViewModel::onInteractiveSignInCancelled,
                 onSignInError = authViewModel::onInteractiveSignInError,
-                onDismissError = authViewModel::dismissError
+                onDismissError = authViewModel::dismissError,
+                onContinueWithoutSignIn = { showAuthScreen = false }
             )
         } else {
-            val uid = (gateState as? AuthGateState.Authenticated)?.user?.uid
-                ?: Firebase.auth.currentUser?.uid
-            if (!uid.isNullOrBlank()) {
-                key(uid) {
-                    AuthenticatedStudyWorkspace(
-                        currentUserId = uid,
-                        themeMode = themeMode,
-                        onChangeThemeMode = onChangeThemeMode,
-                        onSignedOut = authViewModel::onSignedOut
-                    )
-                }
+            val activeUid = signedInUser?.uid ?: "local_student"
+            val workspaceKey = if (isSignedIn) "cloud_$activeUid" else "local_student"
+            key(workspaceKey) {
+                StudyWorkspace(
+                    isSignedIn = isSignedIn,
+                    currentUserId = activeUid,
+                    workspaceKey = workspaceKey,
+                    themeMode = themeMode,
+                    onChangeThemeMode = onChangeThemeMode,
+                    onOpenSignIn = { showAuthScreen = true },
+                    onSignedOut = authViewModel::onSignedOut
+                )
             }
         }
     }
 }
 
 @Composable
-private fun AuthenticatedStudyWorkspace(
+private fun StudyWorkspace(
+    isSignedIn: Boolean,
     currentUserId: String,
+    workspaceKey: String,
     themeMode: ThemeMode,
     onChangeThemeMode: (ThemeMode) -> Unit,
+    onOpenSignIn: () -> Unit,
     onSignedOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -201,18 +235,23 @@ private fun AuthenticatedStudyWorkspace(
     val ttsState by ttsController.state.collectAsStateWithLifecycle()
 
     val studyViewModel: StudyHubViewModel = viewModel(
-        key = "study_$currentUserId",
+        key = "study_$workspaceKey",
         factory = viewModelFactory {
             initializer {
+                val repo: StudyDataRepository = if (isSignedIn && Firebase.auth.currentUser != null) {
+                    FirestoreStudyRepository(context.applicationContext)
+                } else {
+                    LocalStudyRepository(context.applicationContext)
+                }
                 StudyHubViewModel(
-                    repository = FirestoreStudyRepository(context.applicationContext),
+                    repository = repo,
                     pdfEngine = OfflinePdfEngine(context.applicationContext)
                 )
             }
         }
     )
-    val mockTestViewModel: MockTestViewModel = viewModel(key = "mock_$currentUserId")
-    val aiTutorViewModel: AiTutorViewModel = viewModel(key = "ai_$currentUserId")
+    val mockTestViewModel: MockTestViewModel = viewModel(key = "mock_$workspaceKey")
+    val aiTutorViewModel: AiTutorViewModel = viewModel(key = "ai_$workspaceKey")
 
     val profileState by studyViewModel.profileState.collectAsStateWithLifecycle()
     val bookmarksState by studyViewModel.bookmarksState.collectAsStateWithLifecycle()
@@ -500,6 +539,7 @@ private fun AuthenticatedStudyWorkspace(
                                         profile = profile,
                                         onSelectRegulation = studyViewModel::updateRegulationQuick,
                                         onSelectCourse = studyViewModel::updateCourseQuick,
+                                        onSelectSemester = studyViewModel::updateSemesterQuick,
                                         onOpenSubject = { openSubjectId = it },
                                         onDownloadSyllabusPdf = { sub -> studyViewModel.openOrDownloadSyllabus(sub, openImmediately = true) }
                                     )
@@ -606,6 +646,8 @@ private fun AuthenticatedStudyWorkspace(
                                         onDeleteSavedNote = studyViewModel::deleteStudentNote,
                                         onOpenOfflinePdf = studyViewModel::openOfflinePdfFile,
                                         onDeleteOfflinePdf = studyViewModel::deleteOfflinePdf,
+                                        isCloudSynced = studyViewModel.isCloudSynced,
+                                        onOpenSignIn = onOpenSignIn,
                                         onSignOut = {
                                             ttsController.stopAndDismiss()
                                             signOutUser(

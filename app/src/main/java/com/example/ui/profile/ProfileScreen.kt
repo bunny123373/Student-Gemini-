@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
@@ -83,6 +84,8 @@ fun ProfileScreen(
     onDeleteSavedNote: (String) -> Unit,
     onOpenOfflinePdf: (OfflinePdfItem) -> Unit,
     onDeleteOfflinePdf: (OfflinePdfItem) -> Unit,
+    isCloudSynced: Boolean,
+    onOpenSignIn: () -> Unit,
     onSignOut: () -> Unit
 ) {
     val activeCourse = remember(profile.selectedCourseId) {
@@ -158,9 +161,13 @@ fun ProfileScreen(
                             )
                         }
                         Text(
-                            text = "Cloud Sync Active • ${profile.streakDays} Day Study Streak",
+                            text = if (isCloudSynced) {
+                                "Cloud Sync Active • ${profile.streakDays} Day Study Streak"
+                            } else {
+                                "Local Study Mode • On-Device • ${profile.streakDays} Day Streak"
+                            },
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.secondary,
+                            color = if (isCloudSynced) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
@@ -408,7 +415,11 @@ fun ProfileScreen(
             item {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.AutoMirrored.Rounded.Notes, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Text("Saved Cloud AI Notes (${savedNotes.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = if (isCloudSynced) "Saved Cloud AI Notes (${savedNotes.size})" else "Saved AI Notes (${savedNotes.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
             items(savedNotes, key = { it.docId }) { note ->
@@ -459,20 +470,35 @@ fun ProfileScreen(
             }
         }
 
-        // 9. Sign Out
+        // 9. Cloud Sync Sign-In or Sign-Out
         item {
-            OutlinedButton(
-                onClick = onSignOut,
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-                    .testTag("sign_out_button")
-            ) {
-                Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.size(8.dp))
-                Text("Sign Out of Google Account")
+            if (isCloudSynced) {
+                OutlinedButton(
+                    onClick = onSignOut,
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("sign_out_button")
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(8.dp))
+                    Text("Sign Out of Google Account")
+                }
+            } else {
+                Button(
+                    onClick = onOpenSignIn,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .testTag("profile_google_sign_in_button")
+                ) {
+                    Icon(Icons.Rounded.CloudDone, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(8.dp))
+                    Text("Sign in with Google for Cloud Sync")
+                }
             }
             Spacer(Modifier.height(16.dp))
         }

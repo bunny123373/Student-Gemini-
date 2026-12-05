@@ -477,7 +477,7 @@ fun MockTestsScreen(
         if (attempts.isNotEmpty()) {
             item {
                 Text(
-                    text = "Cloud Score History",
+                    text = "Score History",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -618,7 +618,7 @@ private fun ActiveMockExamView(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Time taken: ${elapsed}s • Synced to Cloud Score History",
+                                text = "Time taken: ${elapsed}s • Saved to Score History",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer
                             )

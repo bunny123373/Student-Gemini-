@@ -142,7 +142,15 @@ data class AcademicSubject(
     val credits: Int,
     val overview: String,
     val chapters: List<ChapterNote>,
-    val syllabus: SyllabusDoc
+    val syllabus: SyllabusDoc,
+    val paperCategory: String = "Major Core",
+    val updateBadge: String? = null
+)
+
+data class RegulationUpdateSummary(
+    val regulation: String,
+    val headline: String,
+    val highlights: List<String>
 )
 
 // --- Firestore Persisted Models (1:1 parity with firestore.rules) ---

@@ -135,7 +135,7 @@ fun SubjectPeerNotesTab(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Be the first student to publish a real note for R${subject.regulation} Sem ${subject.semester}. Your contribution syncs live to Firestore.",
+                            text = "Be the first student to publish a real note for R${subject.regulation} Sem ${subject.semester}. Notes save instantly and sync when signed in.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

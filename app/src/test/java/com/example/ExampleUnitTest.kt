@@ -82,4 +82,35 @@ class ExampleUnitTest {
             }
         })
     }
+
+    @Test
+    fun everyCourseHasCompleteYear1To3AndSem1To6SubjectsAcrossAllRegulations() {
+        for (reg in RegulationYear.entries) {
+            for (course in AuAcademicCatalog.courses) {
+                val updates = AuAcademicCatalog.getRegulationUpdateSummary(reg.code, course.id)
+                assertEquals(reg.code, updates.regulation)
+                assertTrue(updates.highlights.size >= 3)
+
+                for (sem in 1..6) {
+                    val semSubjects = AuAcademicCatalog.getSubjects(
+                        regulation = reg.code,
+                        courseId = course.id,
+                        semester = sem
+                    )
+                    assertTrue(
+                        "Expected >= 3 subjects for ${course.id} Sem $sem R${reg.code}, found ${semSubjects.size}",
+                        semSubjects.size >= 3
+                    )
+                    val expectedYear = ((sem - 1) / 2) + 1
+                    assertTrue(semSubjects.all { it.yearNumber == expectedYear && it.regulation == reg.code })
+                }
+            }
+        }
+
+        // Verify R25/R26+ adds real new AI skill subjects not present in R23
+        val bcomSem5R23 = AuAcademicCatalog.getSubjects("2023", "bcom_gen", 5)
+        val bcomSem5R25 = AuAcademicCatalog.getSubjects("2025", "bcom_gen", 5)
+        assertTrue(bcomSem5R25.size > bcomSem5R23.size)
+        assertTrue(bcomSem5R25.any { it.updateBadge == "R25 New" })
+    }
 }

@@ -401,7 +401,7 @@ fun QuestionPapersScreen(
                                 Spacer(Modifier.width(8.dp))
                                 Text(
                                     text = if (cloudSolved != null) {
-                                        "View AI-Solved Answers (Saved in Cloud)"
+                                        "View Saved AI-Solved Answers"
                                     } else {
                                         "Solve Paper with Live AI (EN + తెలుగు)"
                                     }

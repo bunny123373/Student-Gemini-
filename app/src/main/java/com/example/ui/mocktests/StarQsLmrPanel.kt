@@ -129,7 +129,7 @@ fun StarQsLmrPanel(
                     answerEnglish = doc.answerEnglish,
                     answerTelugu = doc.answerTelugu,
                     examTip = doc.examTip,
-                    sourceBadge = "Live AI • Cloud"
+                    sourceBadge = "Live AI • Saved"
                 )
             }
 

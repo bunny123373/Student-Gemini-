@@ -13,6 +13,7 @@ import com.example.domain.model.SolvedPaperDoc
 import com.example.domain.model.StarQuestionDoc
 import com.example.domain.model.StudentNoteDoc
 import com.example.domain.model.UserProfileDoc
+import com.example.domain.repository.StudyDataRepository
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
@@ -32,7 +33,9 @@ import kotlinx.coroutines.tasks.await
  * Cloud Firestore repository strictly bound to R.string.firestore_database_id with 1:1 parity
  * against firestore.rules, ServerTimestampBehavior.ESTIMATE, and Result<T> crash-safe mutations.
  */
-class FirestoreStudyRepository(private val db: FirebaseFirestore) {
+class FirestoreStudyRepository(private val db: FirebaseFirestore) : StudyDataRepository {
+
+    override val isCloudSynced: Boolean = true
 
     constructor(context: Context) : this(
         FirebaseFirestore.getInstance(
@@ -55,7 +58,7 @@ class FirestoreStudyRepository(private val db: FirebaseFirestore) {
 
     // --- 1. User Profile ---
 
-    suspend fun ensureUserProfile(): Result<Unit> {
+    override suspend fun ensureUserProfile(): Result<Unit> {
         val user = auth.currentUser ?: return Result.failure(IllegalStateException("Not authenticated"))
         val uid = user.uid
         val docPath = "users/$uid"
@@ -90,7 +93,7 @@ class FirestoreStudyRepository(private val db: FirebaseFirestore) {
         }
     }
 
-    fun observeUserProfile(): Flow<UserProfileDoc?> = flow {
+    override fun observeUserProfile(): Flow<UserProfileDoc?> = flow {
         val uid = requireUserId()
         val path = "users/$uid"
         emitAll(
@@ -114,7 +117,7 @@ class FirestoreStudyRepository(private val db: FirebaseFirestore) {
         )
     }
 
-    suspend fun updateAcademicPreferences(
+    override suspend fun updateAcademicPreferences(
         university: String,
         courseId: String,
         regulation: String,
@@ -147,7 +150,7 @@ class FirestoreStudyRepository(private val db: FirebaseFirestore) {
         }
     }
 
-    suspend fun updateStudyProgress(
+    override suspend fun updateStudyProgress(
         dailyGoalMinutes: Int,
         completedMinutesToday: Int,
         streakDays: Int,
@@ -177,7 +180,7 @@ class FirestoreStudyRepository(private val db: FirebaseFirestore) {
 
     // --- 2. Bookmarks (Top-Level, Query-Scoped to userId) ---
 
-    fun observeBookmarks(): Flow<List<BookmarkDoc>> = flow {
+    override fun observeBookmarks(): Flow<List<BookmarkDoc>> = flow {
         val uid = requireUserId()
         val path = "bookmarks"
         emitAll(
@@ -202,7 +205,7 @@ class FirestoreStudyRepository(private val db: FirebaseFirestore) {
         )
     }
 
-    suspend fun toggleBookmark(
+    override suspend fun toggleBookmark(
         itemType: String,
         itemId: String,
         title: String,
@@ -245,7 +248,7 @@ class FirestoreStudyRepository(private val db: FirebaseFirestore) {
 
     // --- 3. Student AI & Bilingual Notes (Top-Level /notes, Query-Scoped to userId) ---
 
-    fun observeStudentNotes(): Flow<List<StudentNoteDoc>> = flow {
+    override fun observeStudentNotes(): Flow<List<StudentNoteDoc>> = flow {
         val uid = requireUserId()
         val path = "notes"
         emitAll(
@@ -270,7 +273,7 @@ class FirestoreStudyRepository(private val db: FirebaseFirestore) {
         )
     }
 
-    suspend fun saveStudentNote(
+    override suspend fun saveStudentNote(
         subjectId: String,
         subjectName: String,
         university: String,
@@ -312,7 +315,7 @@ class FirestoreStudyRepository(private val db: FirebaseFirestore) {
         }
     }
 
-    suspend fun deleteStudentNote(noteDocId: String): Result<Unit> {
+    override suspend fun deleteStudentNote(noteDocId: String): Result<Unit> {
         val docPath = "notes/$noteDocId"
         return try {
             requireUserId()
@@ -329,7 +332,7 @@ class FirestoreStudyRepository(private val db: FirebaseFirestore) {
 
     // --- 4. Recently Viewed Materials (users/{uid}/recent_views) ---
 
-    fun observeRecentViews(): Flow<List<RecentViewDoc>> = flow {
+    override fun observeRecentViews(): Flow<List<RecentViewDoc>> = flow {
         val uid = requireUserId()
         val path = "users/$uid/recent_views"
         emitAll(
@@ -354,7 +357,7 @@ class FirestoreStudyRepository(private val db: FirebaseFirestore) {
         )
     }
 
-    suspend fun recordRecentView(
+    override suspend fun recordRecentView(
         itemType: String,
         itemId: String,
         title: String,
@@ -390,7 +393,7 @@ class FirestoreStudyRepository(private val db: FirebaseFirestore) {
 
     // --- 5. Mock Test Score History (users/{uid}/mock_attempts) ---
 
-    fun observeMockAttempts(): Flow<List<MockAttemptDoc>> = flow {
+    override fun observeMockAttempts(): Flow<List<MockAttemptDoc>> = flow {
         val uid = requireUserId()
         val path = "users/$uid/mock_attempts"
         emitAll(
@@ -414,7 +417,7 @@ class FirestoreStudyRepository(private val db: FirebaseFirestore) {
         )
     }
 
-    suspend fun recordMockAttempt(
+    override suspend fun recordMockAttempt(
         mockTestId: String,
         testTitle: String,
         subjectId: String,
@@ -456,7 +459,7 @@ class FirestoreStudyRepository(private val db: FirebaseFirestore) {
 
     // --- 6. Exam Countdown & LMR Mastery (users/{uid} Action 3) ---
 
-    suspend fun updateExamCountdownAndMastery(
+    override suspend fun updateExamCountdownAndMastery(
         nextExamTitle: String?,
         nextExamDateMillis: Long?,
         masteredQuestionIds: List<String>
@@ -487,7 +490,7 @@ class FirestoreStudyRepository(private val db: FirebaseFirestore) {
 
     // --- 7. Cloud-Saved AI-Solved Previous Question Papers (users/{uid}/solved_papers) ---
 
-    fun observeSolvedPapers(): Flow<List<SolvedPaperDoc>> = flow {
+    override fun observeSolvedPapers(): Flow<List<SolvedPaperDoc>> = flow {
         val uid = requireUserId()
         val path = "users/$uid/solved_papers"
         emitAll(
@@ -511,7 +514,7 @@ class FirestoreStudyRepository(private val db: FirebaseFirestore) {
         )
     }
 
-    suspend fun saveSolvedPaper(
+    override suspend fun saveSolvedPaper(
         paperId: String,
         subjectId: String,
         subjectName: String,
@@ -564,7 +567,7 @@ class FirestoreStudyRepository(private val db: FirebaseFirestore) {
         }
     }
 
-    suspend fun deleteSolvedPaper(docId: String): Result<Unit> {
+    override suspend fun deleteSolvedPaper(docId: String): Result<Unit> {
         var docPath = "users/unauthenticated/solved_papers/$docId"
         return try {
             val uid = requireUserId()
@@ -582,7 +585,7 @@ class FirestoreStudyRepository(private val db: FirebaseFirestore) {
 
     // --- 8. Cloud-Saved Live AI Star Qs (users/{uid}/star_questions) ---
 
-    fun observeStarQuestions(): Flow<List<StarQuestionDoc>> = flow {
+    override fun observeStarQuestions(): Flow<List<StarQuestionDoc>> = flow {
         val uid = requireUserId()
         val path = "users/$uid/star_questions"
         emitAll(
@@ -609,7 +612,7 @@ class FirestoreStudyRepository(private val db: FirebaseFirestore) {
         )
     }
 
-    suspend fun saveStarQuestion(
+    override suspend fun saveStarQuestion(
         subjectId: String,
         subjectName: String,
         university: String,
@@ -653,7 +656,7 @@ class FirestoreStudyRepository(private val db: FirebaseFirestore) {
         }
     }
 
-    suspend fun deleteStarQuestion(docId: String): Result<Unit> {
+    override suspend fun deleteStarQuestion(docId: String): Result<Unit> {
         var docPath = "users/unauthenticated/star_questions/$docId"
         return try {
             val uid = requireUserId()
@@ -671,7 +674,7 @@ class FirestoreStudyRepository(private val db: FirebaseFirestore) {
 
     // --- 9. Student-Contributed Peer Community Notes (/community_notes, Query-Scoped PUBLIC + Regulation) ---
 
-    fun observeCommunityNotes(regulation: String): Flow<List<CommunityNoteDoc>> = flow {
+    override fun observeCommunityNotes(regulation: String): Flow<List<CommunityNoteDoc>> = flow {
         val uid = requireUserId()
         val cleanReg = RegulationYear.fromCode(regulation).code
         val path = "community_notes"
@@ -698,7 +701,7 @@ class FirestoreStudyRepository(private val db: FirebaseFirestore) {
         )
     }
 
-    suspend fun publishCommunityNote(
+    override suspend fun publishCommunityNote(
         authorName: String,
         university: String,
         courseId: String,
@@ -750,7 +753,7 @@ class FirestoreStudyRepository(private val db: FirebaseFirestore) {
         }
     }
 
-    suspend fun deleteCommunityNote(noteDocId: String): Result<Unit> {
+    override suspend fun deleteCommunityNote(noteDocId: String): Result<Unit> {
         val docPath = "community_notes/$noteDocId"
         return try {
             requireUserId()

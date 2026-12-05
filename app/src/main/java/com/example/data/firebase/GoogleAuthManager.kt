@@ -9,6 +9,8 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
+import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -22,8 +24,10 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 private const val AUTH_TAG = "Auth"
+private const val SILENT_SIGN_IN_TIMEOUT_MS = 4_000L
 
 private fun Context.findActivity(): Activity? {
     var current = this
@@ -34,8 +38,17 @@ private fun Context.findActivity(): Activity? {
     return null
 }
 
+private fun isUsableWebClientId(clientId: String): Boolean {
+    val trimmed = clientId.trim()
+    if (trimmed.isBlank()) return false
+    if (trimmed.contains("ciplaceholderclientid", ignoreCase = true)) return false
+    if (trimmed.startsWith("100000000000-")) return false
+    return true
+}
+
 /**
- * Silent auto sign-in on cold launch using single-option GetGoogleIdOption.
+ * Non-blocking silent auto sign-in on cold launch using single-option GetGoogleIdOption.
+ * Guards against placeholder CI credentials and applies a strict timeout so startup never stalls.
  */
 fun attemptAutoSignIn(
     context: Context,
@@ -54,6 +67,12 @@ fun attemptAutoSignIn(
         onUnauthenticated()
         return
     }
+    if (!isUsableWebClientId(clientId)) {
+        Log.i(AUTH_TAG, "Skipping silent Google Sign-In: build has placeholder or missing web client ID.")
+        onUnauthenticated()
+        return
+    }
+
     val googleIdOption = GetGoogleIdOption.Builder()
         .setFilterByAuthorizedAccounts(true)
         .setServerClientId(clientId)
@@ -66,7 +85,10 @@ fun attemptAutoSignIn(
     scope.launch {
         try {
             val activityContext = context.findActivity() ?: context
-            val cred = credentialManager.getCredential(activityContext, request).credential
+            val response = withTimeoutOrNull(SILENT_SIGN_IN_TIMEOUT_MS) {
+                credentialManager.getCredential(activityContext, request)
+            }
+            val cred = response?.credential
             if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
                 Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
@@ -74,7 +96,8 @@ fun attemptAutoSignIn(
             } else {
                 onUnauthenticated()
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.d(AUTH_TAG, "Silent Google Sign-In unavailable: ${e.message}")
             onUnauthenticated()
         }
     }
@@ -82,6 +105,7 @@ fun attemptAutoSignIn(
 
 /**
  * Interactive Google Sign-In using single-option GetSignInWithGoogleOption (API 36 responsive).
+ * Provides actionable guidance when credentials or CI config are unavailable so users are never blocked.
  */
 fun onGoogleSignInClicked(
     context: Context,
@@ -94,12 +118,16 @@ fun onGoogleSignInClicked(
     val clientId = try {
         context.getString(R.string.default_web_client_id)
     } catch (_: Exception) {
-        onAuthError("Google Sign-In configuration missing: default_web_client_id not found")
+        onAuthError("Google Sign-In isn't linked in this build. Tap 'Continue Without Sign-In' to use all study features locally.")
+        return
+    }
+    if (!isUsableWebClientId(clientId)) {
+        onAuthError("Google Sign-In isn't linked in this build. Tap 'Continue Without Sign-In' to study locally with all features.")
         return
     }
     val activity = context.findActivity()
     if (activity == null) {
-        onAuthError("Unable to locate foreground Activity for Google Sign-In.")
+        onAuthError("Unable to open Google Sign-In right now. You can continue without sign-in.")
         return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
@@ -115,14 +143,23 @@ fun onGoogleSignInClicked(
                 Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
                 onAuthSuccess()
             } else {
-                onAuthError("Unexpected credential type returned by Google Sign-In.")
+                onAuthError("Unexpected credential returned. You can still continue without sign-in.")
             }
         } catch (e: GetCredentialCancellationException) {
             Log.w(AUTH_TAG, "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
             onAuthCancelled()
+        } catch (e: NoCredentialException) {
+            Log.w(AUTH_TAG, "No Google account available on device: ${e.message}", e)
+            onAuthError("No Google account found on this device. Add one in Settings or continue without sign-in.")
+        } catch (e: GetCredentialProviderConfigurationException) {
+            Log.w(AUTH_TAG, "Google Play Services Credential Manager unavailable: ${e.message}", e)
+            onAuthError("Google Play Services sign-in is unavailable on this device. Continue without sign-in to use Local Study Mode.")
         } catch (e: Exception) {
             Log.e(AUTH_TAG, "Google Sign-In failed", e)
-            onAuthError(e.localizedMessage ?: "Google Sign-In failed. Please try again.")
+            onAuthError(
+                e.localizedMessage?.take(160)
+                    ?: "Google Sign-In couldn't complete. You can continue without sign-in to use all features locally."
+            )
         }
     }
 }

@@ -1,5 +1,6 @@
 package com.example.ui.auth
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -38,7 +39,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.School
@@ -52,6 +52,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -103,8 +104,11 @@ fun AuthScreen(
     onSignInSuccess: () -> Unit,
     onSignInCancelled: () -> Unit,
     onSignInError: (String) -> Unit,
-    onDismissError: () -> Unit
+    onDismissError: () -> Unit,
+    onContinueWithoutSignIn: () -> Unit
 ) {
+    BackHandler(onBack = onContinueWithoutSignIn)
+
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
@@ -183,7 +187,8 @@ fun AuthScreen(
                     isSigningIn = gateState.isSigningIn,
                     errorMessage = gateState.errorMessage,
                     onGoogleSignInClick = triggerGoogleSignIn,
-                    onDismissError = onDismissError
+                    onDismissError = onDismissError,
+                    onContinueWithoutSignIn = onContinueWithoutSignIn
                 )
             }
 
@@ -246,7 +251,8 @@ private fun AuthLandingContent(
     isSigningIn: Boolean,
     errorMessage: String?,
     onGoogleSignInClick: () -> Unit,
-    onDismissError: () -> Unit
+    onDismissError: () -> Unit,
+    onContinueWithoutSignIn: () -> Unit
 ) {
     var revealed by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { revealed = true }
@@ -295,7 +301,8 @@ private fun AuthLandingContent(
                         isSigningIn = isSigningIn,
                         errorMessage = errorMessage,
                         onGoogleSignInClick = onGoogleSignInClick,
-                        onDismissError = onDismissError
+                        onDismissError = onDismissError,
+                        onContinueWithoutSignIn = onContinueWithoutSignIn
                     )
                 }
             }
@@ -335,6 +342,7 @@ private fun AuthLandingContent(
                     errorMessage = errorMessage,
                     onGoogleSignInClick = onGoogleSignInClick,
                     onDismissError = onDismissError,
+                    onContinueWithoutSignIn = onContinueWithoutSignIn,
                     modifier = Modifier.padding(bottom = 14.dp)
                 )
             }
@@ -556,6 +564,7 @@ private fun AuthActionCard(
     errorMessage: String?,
     onGoogleSignInClick: () -> Unit,
     onDismissError: () -> Unit,
+    onContinueWithoutSignIn: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -571,13 +580,13 @@ private fun AuthActionCard(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Mandatory auth indicator pill
+            // Optional Cloud Sync indicator pill
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Lock,
+                    imageVector = Icons.Rounded.CloudDone,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(14.dp)
@@ -641,6 +650,23 @@ private fun AuthActionCard(
                 isLoading = isSigningIn,
                 onClick = onGoogleSignInClick
             )
+
+            OutlinedButton(
+                onClick = onContinueWithoutSignIn,
+                enabled = !isSigningIn,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .minimumInteractiveComponentSize()
+                    .testTag("continue_without_signin_button")
+            ) {
+                Text(
+                    text = stringResource(R.string.auth_continue_without_signin),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
