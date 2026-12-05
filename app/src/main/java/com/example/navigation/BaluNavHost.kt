@@ -1,5 +1,7 @@
 package com.example.navigation
 
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -25,12 +27,14 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -113,6 +117,7 @@ fun BaluToolsApp(
     container: AppContainer,
     mainViewModel: MainViewModel
 ) {
+    val context = LocalContext.current
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
@@ -121,6 +126,16 @@ fun BaluToolsApp(
     val favoriteIds by mainViewModel.favoriteToolIds.collectAsStateWithLifecycle()
     val historyItems by mainViewModel.historyItems.collectAsStateWithLifecycle()
     val notes by mainViewModel.notes.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        if (settings.xkiroApiKey.isBlank() && !AiServiceManager.hasBuiltInXkiroKey()) {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            val copied = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
+            if (copied.startsWith("sk-") && copied.length >= 24 && !copied.any { it.isWhitespace() }) {
+                mainViewModel.setXkiroApiKey(copied)
+            }
+        }
+    }
 
     var pendingExploreCategory by remember { mutableStateOf<ToolCategory?>(null) }
     var pendingStudentTab by remember { mutableStateOf<StudentTab?>(null) }

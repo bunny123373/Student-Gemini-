@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,6 +38,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.SuggestionChipDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -74,6 +78,14 @@ private val SUGGESTED_PROMPTS = listOf(
     "Brainstorm 5 creative video hooks",
     "Help me write a polite follow-up note",
     "Create an image of a calm minimalist workspace"
+)
+
+private val FAST_REPLY_CHIPS = listOf(
+    "Summarize briefly" to "Summarize your previous answer in 3 concise bullet points.",
+    "Explain simpler" to "Explain that in simpler, beginner-friendly terms.",
+    "Give example" to "Give me a clear, practical example of this.",
+    "Make shorter" to "Rewrite that much shorter and more direct.",
+    "Next steps" to "What are the best actionable next steps from here?"
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -334,6 +346,39 @@ fun AiChatScreen(
                         }
                     }
                 )
+            }
+
+            if (!uiState.isLoading && messages.lastOrNull()?.isUser == false) {
+                item(key = "fast_reply_bar") {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 34.dp)
+                            .testTag("chat_fast_reply_row")
+                    ) {
+                        items(FAST_REPLY_CHIPS, key = { it.first }) { (label, prompt) ->
+                            SuggestionChip(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    viewModel.sendMessage(prompt)
+                                },
+                                label = {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                },
+                                shape = RoundedCornerShape(18.dp),
+                                colors = SuggestionChipDefaults.suggestionChipColors(
+                                    containerColor = MaterialTheme.colorScheme.surface,
+                                    labelColor = MaterialTheme.colorScheme.onSurface
+                                ),
+                                modifier = Modifier.testTag("fast_reply_${label.lowercase().replace(' ', '_')}")
+                            )
+                        }
+                    }
+                }
             }
 
             if (uiState.isLoading) {

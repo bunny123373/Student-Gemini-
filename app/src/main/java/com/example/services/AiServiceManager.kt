@@ -18,6 +18,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -49,6 +50,16 @@ class AiServiceManager(
     @Volatile
     private var cachedFreeModels: List<String> = emptyList()
 
+    private val baseHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectionPool(ConnectionPool(5, 5, TimeUnit.MINUTES))
+            .retryOnConnectionFailure(true)
+            .connectTimeout(12L, TimeUnit.SECONDS)
+            .readTimeout(45L, TimeUnit.SECONDS)
+            .writeTimeout(30L, TimeUnit.SECONDS)
+            .build()
+    }
+
     companion object {
         const val XKIRO_BASE_URL = "https://api.xkiro.com/v1"
         const val XKIRO_DEFAULT_FREE_MODEL = "deepseek/deepseek-v4.1-flash:free"
@@ -65,8 +76,8 @@ class AiServiceManager(
     }
 
     private fun buildClient(timeoutSeconds: Long): OkHttpClient =
-        OkHttpClient.Builder()
-            .connectTimeout(timeoutSeconds, TimeUnit.SECONDS)
+        baseHttpClient.newBuilder()
+            .connectTimeout(12L.coerceAtMost(timeoutSeconds), TimeUnit.SECONDS)
             .readTimeout(timeoutSeconds, TimeUnit.SECONDS)
             .writeTimeout(timeoutSeconds, TimeUnit.SECONDS)
             .build()
@@ -196,8 +207,7 @@ class AiServiceManager(
             }
             put(textMessage("user", prompt))
         }
-        val text = executeChatCompletion(settings, messages)
-        onChunk(text)
+        val text = executeChatCompletion(settings, messages, onChunk = onChunk)
         settingsRepository.incrementDailyUsage()
         return text
     }
@@ -225,8 +235,7 @@ class AiServiceManager(
             }
             put(userMessage)
         }
-        val text = executeChatCompletion(settings, messages)
-        onChunk(text)
+        val text = executeChatCompletion(settings, messages, onChunk = onChunk)
         settingsRepository.incrementDailyUsage()
         return text
     }
@@ -404,7 +413,7 @@ class AiServiceManager(
 
         val messages = JSONArray().apply {
             put(textMessage("system", systemPrompt))
-            history.takeLast(20).forEach { msg ->
+            history.takeLast(12).forEach { msg ->
                 val historyText = buildString {
                     if (msg.attachments.isNotEmpty()) {
                         append("[Attached: ")
@@ -418,8 +427,7 @@ class AiServiceManager(
             put(buildMultimodalUserMessage(effectivePrompt, attachments))
         }
 
-        val reply = executeChatCompletion(settings, messages)
-        onChunk(reply)
+        val reply = executeChatCompletion(settings, messages, onChunk = onChunk)
         settingsRepository.incrementDailyUsage()
         return reply
     }
@@ -466,8 +474,12 @@ class AiServiceManager(
 
     private suspend fun resolveFreeModelForRequest(settings: AppSettings): String {
         val candidate = settings.xkiroModel.trim()
+        // Fast path: avoid a blocking pre-flight /v1/models request when we already have a verified free model.
+        if (candidate.endsWith(":free", ignoreCase = true) || candidate in cachedFreeModels) {
+            return candidate
+        }
         val liveFree = fetchFreeModels(forceRefresh = false)
-        if (candidate.isNotBlank() && (candidate in liveFree || candidate.endsWith(":free", ignoreCase = true))) {
+        if (candidate.isNotBlank() && candidate in liveFree) {
             return candidate
         }
         val selected = liveFree.firstOrNull() ?: XKIRO_DEFAULT_FREE_MODEL
@@ -479,13 +491,14 @@ class AiServiceManager(
 
     private suspend fun executeChatCompletion(
         settings: AppSettings,
-        messages: JSONArray
+        messages: JSONArray,
+        onChunk: ((String) -> Unit)? = null
     ): String {
         val apiKey = requireApiKey(settings)
         val timeoutSec = settings.requestTimeoutSeconds.toLong().coerceIn(15L, 90L)
         val primaryModel = resolveFreeModelForRequest(settings)
 
-        val firstAttempt = sendChatRequest(apiKey, primaryModel, messages, timeoutSec)
+        val firstAttempt = sendChatRequest(apiKey, primaryModel, messages, timeoutSec, onChunk)
         if (firstAttempt.isSuccess) {
             return firstAttempt.getOrThrow()
         }
@@ -496,7 +509,7 @@ class AiServiceManager(
             val freshFreeModels = fetchFreeModels(forceRefresh = true)
             val fallbackModel = freshFreeModels.firstOrNull { it != primaryModel }
             if (fallbackModel != null) {
-                val retryAttempt = sendChatRequest(apiKey, fallbackModel, messages, timeoutSec)
+                val retryAttempt = sendChatRequest(apiKey, fallbackModel, messages, timeoutSec, onChunk)
                 if (retryAttempt.isSuccess) {
                     settingsRepository.setXkiroModel(fallbackModel)
                     return retryAttempt.getOrThrow()
@@ -511,30 +524,75 @@ class AiServiceManager(
         apiKey: String,
         model: String,
         messages: JSONArray,
-        timeoutSec: Long
+        timeoutSec: Long,
+        onChunk: ((String) -> Unit)?
     ): Result<String> = runCatching {
+        val useStream = onChunk != null
         withTimeout(timeoutSec * 1000L) {
             withContext(Dispatchers.IO) {
                 val payload = JSONObject().apply {
                     put("model", model)
                     put("messages", messages)
                     put("temperature", 0.7)
+                    if (useStream) {
+                        put("stream", true)
+                    }
                 }
                 val client = buildClient(timeoutSec)
-                val request = Request.Builder()
+                val reqBuilder = Request.Builder()
                     .url("$XKIRO_BASE_URL/chat/completions")
                     .header("Authorization", "Bearer $apiKey")
                     .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
-                    .build()
+                if (useStream) {
+                    reqBuilder.header("Accept", "text/event-stream")
+                }
 
-                client.newCall(request).execute().use { response ->
-                    val rawBody = response.body?.string().orEmpty()
+                client.newCall(reqBuilder.build()).execute().use { response ->
                     if (!response.isSuccessful) {
+                        val rawBody = response.body?.string().orEmpty()
                         throw HttpApiException(
                             code = response.code,
                             message = formatApiError("xKiro API ($model)", response.code, rawBody, response.message)
                         )
                     }
+
+                    val contentType = response.header("Content-Type").orEmpty().lowercase()
+                    if (useStream && contentType.contains("text/event-stream")) {
+                        val buffer = StringBuilder()
+                        var lastEmitTime = 0L
+                        val reader = response.body?.charStream()?.buffered()
+                            ?: throw IllegalStateException("xKiro API returned an empty stream.")
+
+                        reader.use { br ->
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val line = br.readLine() ?: break
+                                val trimmed = line.trim()
+                                if (!trimmed.startsWith("data:")) continue
+                                val data = trimmed.removePrefix("data:").trim()
+                                if (data.isEmpty() || data == "[DONE]") break
+
+                                val deltaText = extractStreamDeltaText(data)
+                                if (deltaText.isNotEmpty()) {
+                                    buffer.append(deltaText)
+                                    val now = System.currentTimeMillis()
+                                    if (lastEmitTime == 0L || now - lastEmitTime >= 35L) {
+                                        lastEmitTime = now
+                                        onChunk?.invoke(buffer.toString())
+                                    }
+                                }
+                            }
+                        }
+
+                        val finalText = buffer.toString()
+                        if (finalText.isBlank()) {
+                            throw IllegalStateException("xKiro API returned an empty response. Please try again.")
+                        }
+                        onChunk?.invoke(finalText)
+                        return@withContext finalText
+                    }
+
+                    val rawBody = response.body?.string().orEmpty()
                     val root = JSONObject(rawBody)
                     val choices = root.optJSONArray("choices")
                     val firstMsg = choices?.optJSONObject(0)?.optJSONObject("message")
@@ -542,10 +600,31 @@ class AiServiceManager(
                     if (content.isBlank()) {
                         throw IllegalStateException("xKiro API returned an empty response. Please try again.")
                     }
+                    onChunk?.invoke(content)
                     content
                 }
             }
         }
+    }
+
+    private fun extractStreamDeltaText(jsonPayload: String): String {
+        val obj = runCatching { JSONObject(jsonPayload) }.getOrNull() ?: return ""
+        val firstChoice = obj.optJSONArray("choices")?.optJSONObject(0) ?: return ""
+        val delta = firstChoice.optJSONObject("delta")
+        if (delta != null) {
+            val content = delta.opt("content")
+            if (content is String && content.isNotEmpty()) return content
+            if (content is JSONArray) {
+                return buildString {
+                    for (i in 0 until content.length()) {
+                        val text = content.optJSONObject(i)?.optString("text", "").orEmpty()
+                        if (text.isNotEmpty()) append(text)
+                    }
+                }
+            }
+        }
+        val msg = firstChoice.optJSONObject("message")
+        return extractMessageText(msg)
     }
 
     private suspend fun resolveImageJobToBitmap(

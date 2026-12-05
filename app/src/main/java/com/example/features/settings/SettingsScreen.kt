@@ -1,5 +1,7 @@
 package com.example.features.settings
 
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,7 +22,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.PrivacyTip
 import androidx.compose.material.icons.outlined.Refresh
@@ -67,6 +71,7 @@ import com.example.domain.model.ThemeMode
 import com.example.services.AiServiceManager
 import com.example.ui.components.BaluSurfaceCard
 import com.example.ui.components.SectionHeader
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -94,6 +99,7 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
+    val hasBuiltInKey = remember { AiServiceManager.hasBuiltInXkiroKey() }
     var cacheSizeBytes by remember { mutableStateOf(0L) }
     var showApiKey by remember { mutableStateOf(false) }
     var freeModels by remember { mutableStateOf(AiServiceManager.FALLBACK_FREE_XKIRO_MODELS) }
@@ -102,11 +108,34 @@ fun SettingsScreen(
     var showPrivacyDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
 
+    fun readClipboardKey(): String? {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return null
+        val text = cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
+        return text.takeIf { it.isNotBlank() }
+    }
+
     LaunchedEffect(Unit) {
         cacheSizeBytes = FileUtils.getCacheSizeBytes(context)
+        if (settings.xkiroApiKey.isBlank() && !hasBuiltInKey) {
+            val copied = readClipboardKey()
+            if (copied != null && copied.startsWith("sk-") && copied.length >= 20 && !copied.any { it.isWhitespace() }) {
+                apiKeyInput = copied
+                onSetXkiroApiKey(copied)
+                snackbarHostState.showSnackbar("Auto-filled & saved xKiro API key from clipboard")
+            }
+        }
         isLoadingModels = true
         freeModels = onLoadFreeModels(false)
         isLoadingModels = false
+    }
+
+    // Automatically persist any typed or pasted API key changes to DataStore after a brief debounce.
+    LaunchedEffect(apiKeyInput) {
+        val trimmed = apiKeyInput.trim()
+        if (trimmed != settings.xkiroApiKey) {
+            delay(350L)
+            onSetXkiroApiKey(trimmed)
+        }
     }
 
     if (showPrivacyDialog) {
@@ -285,7 +314,6 @@ fun SettingsScreen(
 
             // 2. xKiro Free-Only AI Configuration
             item(key = "ai_config_card") {
-                val hasBuiltInKey = remember { AiServiceManager.hasBuiltInXkiroKey() }
                 BaluSurfaceCard(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -354,28 +382,87 @@ fun SettingsScreen(
                     }
 
                     Spacer(Modifier.height(12.dp))
+                    val statusBadgeText = when {
+                        settings.xkiroApiKey.isNotBlank() -> "API key auto-saved on device (Active)"
+                        hasBuiltInKey -> "API key auto-filled from Secrets (Active)"
+                        else -> null
+                    }
+                    if (statusBadgeText != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(bottom = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.CheckCircle,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = statusBadgeText,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+
                     OutlinedTextField(
                         value = apiKeyInput,
-                        onValueChange = { apiKeyInput = it },
-                        label = { Text("xKiro API Key") },
-                        placeholder = { Text("sk-xt-...") },
+                        onValueChange = { updated ->
+                            apiKeyInput = updated
+                        },
+                        label = { Text("xKiro API Key (Auto-Save)") },
+                        placeholder = {
+                            Text(
+                                if (hasBuiltInKey && settings.xkiroApiKey.isBlank()) {
+                                    "Auto-filled from Secrets"
+                                } else {
+                                    "sk-xt-..."
+                                }
+                            )
+                        },
                         supportingText = {
                             Text(
                                 if (hasBuiltInKey && settings.xkiroApiKey.isBlank()) {
-                                    "Using XKIRO_API_KEY from AI Studio Secrets (enter a key above to override)"
+                                    "Active via Secrets. Any key typed or pasted here auto-saves automatically."
                                 } else {
-                                    "Set XKIRO_API_KEY in AI Studio Secrets or enter your sk-xt-... key here"
+                                    "Changes save automatically. Tap Paste to auto-fill from clipboard."
                                 }
                             )
                         },
                         singleLine = true,
                         visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
                         trailingIcon = {
-                            IconButton(onClick = { showApiKey = !showApiKey }) {
-                                Icon(
-                                    imageVector = if (showApiKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                                    contentDescription = "Toggle API key visibility"
-                                )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = {
+                                        val pasted = readClipboardKey()
+                                        if (!pasted.isNullOrBlank()) {
+                                            apiKeyInput = pasted
+                                            onSetXkiroApiKey(pasted)
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar("xKiro API key auto-filled & saved")
+                                            }
+                                        } else {
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar("Clipboard is empty")
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("paste_xkiro_key_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.ContentPaste,
+                                        contentDescription = "Paste and auto-fill API key"
+                                    )
+                                }
+                                IconButton(onClick = { showApiKey = !showApiKey }) {
+                                    Icon(
+                                        imageVector = if (showApiKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                        contentDescription = "Toggle API key visibility"
+                                    )
+                                }
                             }
                         },
                         shape = RoundedCornerShape(14.dp),
@@ -388,13 +475,25 @@ fun SettingsScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
                             onClick = {
-                                onSetXkiroApiKey(apiKeyInput)
-                                scope.launch { snackbarHostState.showSnackbar("xKiro API key saved") }
+                                val pasted = readClipboardKey()
+                                if (!pasted.isNullOrBlank()) {
+                                    apiKeyInput = pasted
+                                    onSetXkiroApiKey(pasted)
+                                    scope.launch { snackbarHostState.showSnackbar("xKiro API key auto-filled & saved") }
+                                } else {
+                                    scope.launch { snackbarHostState.showSnackbar("Copy your sk-xt-... key first, then tap Paste") }
+                                }
                             },
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.testTag("save_xkiro_settings_button")
                         ) {
-                            Text("Save API Key")
+                            Icon(
+                                imageVector = Icons.Outlined.ContentPaste,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Paste & Auto-Save")
                         }
                         if (settings.xkiroApiKey.isNotEmpty()) {
                             TextButton(
