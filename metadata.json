@@ -1,0 +1,6 @@
+{
+  "name": "Balu Tools",
+  "description": "Minimalist AI, media, creator, and productivity utility suite for Android.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
