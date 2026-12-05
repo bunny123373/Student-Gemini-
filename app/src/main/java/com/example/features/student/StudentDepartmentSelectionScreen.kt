@@ -131,7 +131,7 @@ fun StudentDepartmentSelectionScreen(
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "Choose your academic department so Gemini adapts syllabus analysis, question banks, and university exam answers to your degree.",
+                        text = "Choose your academic department so Balu AI adapts syllabus analysis, question banks, and university exam answers to your degree.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

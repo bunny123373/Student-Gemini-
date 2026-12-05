@@ -8,17 +8,6 @@ enum class ThemeMode(val label: String) {
     DARK("Dark")
 }
 
-enum class AiProvider(val displayName: String, val subtitle: String) {
-    GEMINI_BUILTIN(
-        displayName = "Gemini (Built-in)",
-        subtitle = "Zero-config Firebase AI Logic with App Check"
-    ),
-    CUSTOM_OPENAI(
-        displayName = "Custom OpenAI-Compatible",
-        subtitle = "Use your own API key & endpoint"
-    )
-}
-
 enum class ToolCategory(val title: String, val shortLabel: String) {
     AI("AI Tools", "AI"),
     STUDENT("Student Tools", "Students"),
@@ -40,11 +29,8 @@ data class ToolDefinition(
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val language: String = "English",
-    val aiProvider: AiProvider = AiProvider.GEMINI_BUILTIN,
-    val geminiModel: String = "gemini-4-hydrogen",
-    val customBaseUrl: String = "https://api.openai.com/v1/",
-    val customModel: String = "gpt-4o-mini",
-    val customApiKey: String = "",
+    val xkiroModel: String = "deepseek/deepseek-v4.1-flash:free",
+    val xkiroApiKey: String = "",
     val requestTimeoutSeconds: Int = 45,
     val defaultImageQuality: Int = 82,
     val dailyAiRequestsUsed: Int = 0,

@@ -91,7 +91,7 @@ fun AiImageGeneratorScreen(
 
     ToolScaffold(
         title = "AI Image Generator",
-        subtitle = "Gemini Nano Banana 2.1",
+        subtitle = "xKiro Free • sensenova-u1.5-lite",
         isFavorite = isFavorite,
         onBack = onBack,
         onToggleFavorite = onToggleFavorite,

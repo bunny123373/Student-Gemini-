@@ -481,7 +481,7 @@ fun StudyAnalyzerComponent(
                     ) {
                         CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                         Text(
-                            text = "Gemini is summarizing & spotting exam questions…",
+                            text = "Analyzing notes & spotting exam questions…",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f)

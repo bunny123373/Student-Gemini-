@@ -2,7 +2,6 @@ package com.example.presentation
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
@@ -34,7 +33,6 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 private const val TAG = "AiViewModels"
 
@@ -237,25 +235,12 @@ class AiChatViewModel(
             try {
                 if (shouldGenerateImage) {
                     val promptForImage = effectivePrompt.ifBlank { "Create a clean minimalist illustration" }
-                    val sourcePhoto = attachments.firstOrNull { it.isImage }
-                    val resultBitmap = if (sourcePhoto != null) {
-                        val decoded = withContext(Dispatchers.IO) {
-                            BitmapFactory.decodeFile(sourcePhoto.localPath)
-                        }
-                        if (decoded != null) {
-                            aiService.editImage(inputBitmap = decoded, instruction = promptForImage)
-                        } else {
-                            aiService.generateImage(prompt = promptForImage, aspectOption = ImageAspectOption.SQUARE)
-                        }
-                    } else {
-                        aiService.generateImage(prompt = promptForImage, aspectOption = ImageAspectOption.SQUARE)
-                    }
+                    val resultBitmap = aiService.generateImage(
+                        prompt = promptForImage,
+                        aspectOption = ImageAspectOption.SQUARE
+                    )
                     val savedPath = FileUtils.saveChatGeneratedBitmap(appContext, resultBitmap)
-                    val caption = if (sourcePhoto != null) {
-                        "Here is your edited image."
-                    } else {
-                        "Here is the image I created for \"$promptForImage\"."
-                    }
+                    val caption = "Here is the image I created for \"$promptForImage\"."
                     chatRepository.insertMessage(
                         threadId = threadId,
                         isUser = false,
@@ -349,19 +334,7 @@ class AiChatViewModel(
                     val promptForImage = lastUserMsg.content
                         .removePrefix("/image ").removePrefix("/IMAGE ").trim()
                         .ifBlank { "Create a clean minimalist illustration" }
-                    val sourcePhoto = lastUserMsg.attachments.firstOrNull { it.isImage }
-                    val bitmap = if (sourcePhoto != null) {
-                        val decoded = withContext(Dispatchers.IO) {
-                            BitmapFactory.decodeFile(sourcePhoto.localPath)
-                        }
-                        if (decoded != null) {
-                            aiService.editImage(decoded, promptForImage)
-                        } else {
-                            aiService.generateImage(promptForImage)
-                        }
-                    } else {
-                        aiService.generateImage(promptForImage)
-                    }
+                    val bitmap = aiService.generateImage(promptForImage)
                     val savedPath = FileUtils.saveChatGeneratedBitmap(appContext, bitmap)
                     chatRepository.insertMessage(
                         threadId = threadId,

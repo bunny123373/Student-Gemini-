@@ -2,11 +2,8 @@ package com.example.services
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.util.Log
-import com.example.data.remote.OpenAiChatRequest
-import com.example.data.remote.OpenAiClientFactory
-import com.example.data.remote.OpenAiMessage
-import com.example.domain.model.AiProvider
+import android.util.Base64
+import com.example.BuildConfig
 import com.example.domain.model.AppSettings
 import com.example.domain.model.ChatAttachment
 import com.example.domain.model.ChatMessage
@@ -14,117 +11,65 @@ import com.example.domain.model.HighlightedExamQuestion
 import com.example.domain.model.QuestionBankItem
 import com.example.domain.model.StudyAnalysisReport
 import com.example.domain.repository.SettingsRepository
-import com.google.firebase.Firebase
-import com.google.firebase.FirebaseApp
-import com.google.firebase.ai.GenerativeModel
-import com.google.firebase.ai.ai
-import com.google.firebase.ai.type.AspectRatio
-import com.google.firebase.ai.type.ImageConfig
-import com.google.firebase.ai.type.ImagePart
-import com.google.firebase.ai.type.ImageSize
-import com.google.firebase.ai.type.QuotaExceededException
-import com.google.firebase.ai.type.RequestTimeoutException
-import com.google.firebase.ai.type.ResponseModality
-import com.google.firebase.ai.type.Schema
-import com.google.firebase.ai.type.ServerException
-import com.google.firebase.ai.type.ThinkingLevel
-import com.google.firebase.ai.type.content
-import com.google.firebase.ai.type.generationConfig
-import com.google.firebase.ai.type.thinkingConfig
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.concurrent.TimeUnit
 
-private const val TAG = "AiServiceManager"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
-private const val IMAGE_TIMEOUT_MS = 60_000L
+private const val IMAGE_TIMEOUT_MS = 120_000L
+private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
-private val TRANSIENT_HTTP_REGEX = Regex("\\b(?:429|503|504)\\b")
-private val NON_TRANSIENT_HTTP_REGEX = Regex("\\b(?:400|401|403)\\b")
-private val TRANSIENT_PHRASES = listOf(
-    "unavailable",
-    "overloaded",
-    "high demand",
-    "resource exhausted",
-    "resource_exhausted",
-    "quota",
-    "rate limit",
-    "too many requests",
-    "deadline exceeded"
-)
-
-enum class ImageAspectOption(val label: String, val ratio: AspectRatio, val width: Int, val height: Int) {
-    SQUARE("1:1", AspectRatio.SQUARE_1x1, 1080, 1080),
-    LANDSCAPE("16:9", AspectRatio.LANDSCAPE_16x9, 1280, 720),
-    PORTRAIT("9:16", AspectRatio.PORTRAIT_9x16, 1080, 1920),
-    CLASSIC("4:3", AspectRatio.LANDSCAPE_4x3, 1200, 900)
+enum class ImageAspectOption(
+    val label: String,
+    val sizeSpec: String,
+    val width: Int,
+    val height: Int
+) {
+    SQUARE("1:1", "1024x1024", 1024, 1024),
+    LANDSCAPE("16:9", "1536x1024", 1280, 720),
+    PORTRAIT("9:16", "1024x1536", 1080, 1920),
+    CLASSIC("4:3", "1536x1024", 1200, 900)
 }
 
 class AiServiceManager(
     private val settingsRepository: SettingsRepository
 ) {
+    @Volatile
+    private var cachedFreeModels: List<String> = emptyList()
+
     companion object {
-        val SUPPORTED_GEMINI_MODELS = listOf(
-            "gemini-4-hydrogen",
-            "gemini-3.5-flash-lite",
-            "gemini-3.8-flash"
+        const val XKIRO_BASE_URL = "https://api.xkiro.com/v1"
+        const val XKIRO_DEFAULT_FREE_MODEL = "deepseek/deepseek-v4.1-flash:free"
+        const val XKIRO_FREE_IMAGE_MODEL = "sensenova/sensenova-u1.5-lite"
+
+        val FALLBACK_FREE_XKIRO_MODELS = listOf(
+            "deepseek/deepseek-v4.1-flash:free",
+            "qwen/qwen3.7-max:free"
         )
-        const val IMAGE_MODEL_NAME = "gemini-nano-banana-2.1"
+
+        fun hasBuiltInXkiroKey(): Boolean =
+            BuildConfig.XKIRO_API_KEY.isNotBlank() &&
+                BuildConfig.XKIRO_API_KEY != "XKIRO_API_KEY_DEFAULT_VALUE"
     }
 
-    private fun thinkingLevelForModel(modelName: String): ThinkingLevel = when (modelName) {
-        "gemini-3.5-flash-lite" -> ThinkingLevel.MINIMAL
-        else -> ThinkingLevel.LOW
-    }
-
-    private fun ensureFirebaseInitialized() {
-        if (runCatching { FirebaseApp.getInstance() }.isFailure) {
-            throw IllegalStateException(
-                "Firebase is not initialized in this APK (app/google-services.json was missing when built). " +
-                    "Download the APK from AI Studio, add GOOGLE_SERVICES_JSON to GitHub Actions secrets and rebuild, " +
-                    "or switch to Custom OpenAI-Compatible API in Settings."
-            )
-        }
-    }
-
-    private fun createGeminiModel(
-        modelName: String,
-        systemPrompt: String? = null
-    ): GenerativeModel {
-        ensureFirebaseInitialized()
-        val level = thinkingLevelForModel(modelName)
-        return Firebase.ai.generativeModel(
-            modelName = modelName,
-            generationConfig = generationConfig {
-                thinkingConfig = thinkingConfig {
-                    thinkingLevel = level
-                }
-            },
-            systemInstruction = systemPrompt?.takeIf { it.isNotBlank() }?.let {
-                content { text(it) }
-            }
-        )
-    }
-
-    private fun isTransientFailure(e: Exception): Boolean {
-        if (e is RequestTimeoutException || e is QuotaExceededException) return true
-        if (e is ServerException) {
-            val msg = e.message.orEmpty().lowercase()
-            if ("app check" in msg || NON_TRANSIENT_HTTP_REGEX.containsMatchIn(msg)) {
-                return false
-            }
-            return TRANSIENT_HTTP_REGEX.containsMatchIn(msg) ||
-                TRANSIENT_PHRASES.any { it in msg }
-        }
-        return false
-    }
+    private fun buildClient(timeoutSeconds: Long): OkHttpClient =
+        OkHttpClient.Builder()
+            .connectTimeout(timeoutSeconds, TimeUnit.SECONDS)
+            .readTimeout(timeoutSeconds, TimeUnit.SECONDS)
+            .writeTimeout(timeoutSeconds, TimeUnit.SECONDS)
+            .build()
 
     private suspend fun checkUsageLimit(settings: AppSettings) {
         if (settings.dailyAiRequestsUsed >= settings.dailyAiRequestLimit) {
@@ -134,36 +79,107 @@ class AiServiceManager(
         }
     }
 
-    private suspend fun <T> runGeminiWithFailover(
-        preferredModel: String,
-        systemPrompt: String? = null,
-        block: suspend (GenerativeModel) -> T
-    ): T {
-        val safePrimaryName = if (preferredModel in SUPPORTED_GEMINI_MODELS) {
-            preferredModel
-        } else {
-            "gemini-4-hydrogen"
-        }
-        val primary by lazy { createGeminiModel(safePrimaryName, systemPrompt) }
-        val fallback by lazy { createGeminiModel("gemini-3.5-flash-lite", systemPrompt) }
+    private fun resolveXkiroApiKey(settings: AppSettings): String {
+        val userKey = settings.xkiroApiKey.trim()
+        if (userKey.isNotEmpty()) return userKey
+        return if (hasBuiltInXkiroKey()) BuildConfig.XKIRO_API_KEY.trim() else ""
+    }
 
-        if (safePrimaryName == "gemini-3.5-flash-lite") {
-            return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
+    private fun requireApiKey(settings: AppSettings): String {
+        val key = resolveXkiroApiKey(settings)
+        if (key.isBlank()) {
+            throw IllegalStateException(
+                "xKiro API key is not configured. Add XKIRO_API_KEY in AI Studio Secrets or enter your xKiro API key in Settings."
+            )
         }
+        return key
+    }
 
-        try {
-            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary model $safePrimaryName timed out; falling back to gemini-3.5-flash-lite", e)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (!isTransientFailure(e)) throw e
-            Log.w(TAG, "Primary model $safePrimaryName transient failure; falling back", e)
+    /**
+     * Fetches the live catalog from xKiro (`GET /v1/models`) and filters strictly
+     * to free ($0) chat models so paid models are never exposed or invoked.
+     */
+    suspend fun fetchFreeModels(forceRefresh: Boolean = false): List<String> {
+        if (!forceRefresh && cachedFreeModels.isNotEmpty()) {
+            return cachedFreeModels
         }
+        val settings = settingsRepository.settings.first()
+        val apiKey = resolveXkiroApiKey(settings)
 
-        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
+        val fetched = runCatching {
+            withTimeout(15_000L) {
+                withContext(Dispatchers.IO) {
+                    val client = buildClient(15L)
+                    val reqBuilder = Request.Builder()
+                        .url("$XKIRO_BASE_URL/models")
+                        .get()
+                    if (apiKey.isNotBlank()) {
+                        reqBuilder.header("Authorization", "Bearer $apiKey")
+                    }
+                    client.newCall(reqBuilder.build()).execute().use { resp ->
+                        if (!resp.isSuccessful) return@use emptyList<String>()
+                        val body = resp.body?.string().orEmpty()
+                        parseFreeChatModelIds(body)
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+
+        val result = if (fetched.isNotEmpty()) fetched else FALLBACK_FREE_XKIRO_MODELS
+        if (fetched.isNotEmpty()) {
+            cachedFreeModels = fetched
+        }
+        return result
+    }
+
+    private fun parseFreeChatModelIds(rawJson: String): List<String> {
+        if (rawJson.isBlank()) return emptyList()
+        val root = JSONObject(rawJson)
+        val data = root.optJSONArray("data") ?: return emptyList()
+        val freeModels = LinkedHashSet<String>()
+
+        for (i in 0 until data.length()) {
+            val obj = data.optJSONObject(i) ?: continue
+            val id = obj.optString("id", "").trim()
+            if (id.isBlank()) continue
+
+            val modality = obj.optString("modality", "").lowercase()
+            if (modality == "image" || modality == "audio" || modality == "embedding") continue
+            val archModality = obj.optJSONObject("architecture")?.optString("modality", "").orEmpty().lowercase()
+            if (archModality.startsWith("image") || archModality == "text->image") continue
+
+            if (isFreeModelEntry(id, obj)) {
+                freeModels.add(id)
+            }
+        }
+        return freeModels.toList()
+    }
+
+    private fun isFreeModelEntry(id: String, obj: JSONObject): Boolean {
+        if (id.endsWith(":free", ignoreCase = true)) return true
+        if (obj.optBoolean("free", false) || obj.optBoolean("is_free", false)) return true
+
+        val tier = obj.optString("tier", "").lowercase()
+        if (tier == "free") return true
+
+        val pricing = obj.optJSONObject("pricing") ?: return false
+        val promptPrice = parsePriceValue(pricing, "prompt", "input", "input_per_1m", "prompt_per_1m")
+        val completionPrice = parsePriceValue(pricing, "completion", "output", "output_per_1m", "completion_per_1m")
+        return promptPrice != null && completionPrice != null && promptPrice == 0.0 && completionPrice == 0.0
+    }
+
+    private fun parsePriceValue(pricing: JSONObject, vararg keys: String): Double? {
+        for (key in keys) {
+            if (!pricing.has(key) || pricing.isNull(key)) continue
+            val raw = pricing.opt(key)
+            val parsed = when (raw) {
+                is Number -> raw.toDouble()
+                is String -> raw.trim().removePrefix("$").toDoubleOrNull()
+                else -> null
+            }
+            if (parsed != null) return parsed
+        }
+        return null
     }
 
     suspend fun streamSinglePrompt(
@@ -174,41 +190,16 @@ class AiServiceManager(
         val settings = settingsRepository.settings.first()
         checkUsageLimit(settings)
 
-        val result = when (settings.aiProvider) {
-            AiProvider.GEMINI_BUILTIN -> {
-                runGeminiWithFailover(
-                    preferredModel = settings.geminiModel,
-                    systemPrompt = systemInstruction
-                ) { model ->
-                    val buffer = StringBuilder()
-                    model.generateContentStream(prompt).collect { chunk ->
-                        val delta = chunk.text
-                        if (!delta.isNullOrEmpty()) {
-                            buffer.append(delta)
-                            onChunk(buffer.toString())
-                        }
-                    }
-                    buffer.toString()
-                }
+        val messages = JSONArray().apply {
+            if (!systemInstruction.isNullOrBlank()) {
+                put(textMessage("system", systemInstruction))
             }
-            AiProvider.CUSTOM_OPENAI -> {
-                val messages = buildList {
-                    if (!systemInstruction.isNullOrBlank()) {
-                        add(OpenAiMessage("system", systemInstruction))
-                    }
-                    add(OpenAiMessage("user", prompt))
-                }
-                val text = executeCustomOpenAiRequest(settings, messages)
-                onChunk(text)
-                text
-            }
+            put(textMessage("user", prompt))
         }
-
-        if (result.isBlank()) {
-            throw IllegalStateException("AI returned an empty response. Please try again.")
-        }
+        val text = executeChatCompletion(settings, messages)
+        onChunk(text)
         settingsRepository.incrementDailyUsage()
-        return result
+        return text
     }
 
     suspend fun streamMultimodalPrompt(
@@ -227,43 +218,17 @@ class AiServiceManager(
         val settings = settingsRepository.settings.first()
         checkUsageLimit(settings)
 
-        val result = when (settings.aiProvider) {
-            AiProvider.GEMINI_BUILTIN -> {
-                val userContent = buildMultimodalUserContent(prompt, attachments)
-                runGeminiWithFailover(
-                    preferredModel = settings.geminiModel,
-                    systemPrompt = systemInstruction
-                ) { model ->
-                    val buffer = StringBuilder()
-                    model.generateContentStream(userContent).collect { chunk ->
-                        val delta = chunk.text
-                        if (!delta.isNullOrEmpty()) {
-                            buffer.append(delta)
-                            onChunk(buffer.toString())
-                        }
-                    }
-                    buffer.toString()
-                }
+        val userMessage = buildMultimodalUserMessage(prompt, attachments)
+        val messages = JSONArray().apply {
+            if (!systemInstruction.isNullOrBlank()) {
+                put(textMessage("system", systemInstruction))
             }
-            AiProvider.CUSTOM_OPENAI -> {
-                val augmented = buildTextOnlyAttachmentPrompt(prompt, attachments)
-                val messages = buildList {
-                    if (!systemInstruction.isNullOrBlank()) {
-                        add(OpenAiMessage("system", systemInstruction))
-                    }
-                    add(OpenAiMessage("user", augmented))
-                }
-                val text = executeCustomOpenAiRequest(settings, messages)
-                onChunk(text)
-                text
-            }
+            put(userMessage)
         }
-
-        if (result.isBlank()) {
-            throw IllegalStateException("AI returned an empty response. Please try again.")
-        }
+        val text = executeChatCompletion(settings, messages)
+        onChunk(text)
         settingsRepository.incrementDailyUsage()
-        return result
+        return text
     }
 
     suspend fun generateStructuredQuestionBank(
@@ -290,107 +255,17 @@ class AiServiceManager(
                 appendLine("Cover the most frequently tested university exam concepts for this subject.")
             }
             appendLine("Mix 2 Marks, 5 Marks, and 10 Marks questions. Provide clear Markdown answers.")
+            appendLine()
+            appendLine("Return ONLY valid raw JSON matching: {\"questions\":[{\"question\":\"...\",\"marks\":\"5 Marks\",\"difficulty\":\"Medium\",\"answer\":\"...\"}]}")
         }
 
-        val rawJson = when (settings.aiProvider) {
-            AiProvider.GEMINI_BUILTIN -> {
-                val questionSchema = Schema.obj(
-                    properties = mapOf(
-                        "questions" to Schema.array(
-                            items = Schema.obj(
-                                properties = mapOf(
-                                    "question" to Schema.string(description = "University exam question text"),
-                                    "marks" to Schema.enumeration(
-                                        values = listOf("2 Marks", "5 Marks", "10 Marks", "15 Marks", "Numerical"),
-                                        description = "University exam marks weightage"
-                                    ),
-                                    "difficulty" to Schema.enumeration(
-                                        values = listOf("Easy", "Medium", "Hard"),
-                                        description = "Difficulty level"
-                                    ),
-                                    "answer" to Schema.string(description = "Structured exam-ready Markdown answer")
-                                )
-                            ),
-                            description = "List of generated exam questions and model answers"
-                        )
-                    )
-                )
-
-                fun createStructuredModel(modelName: String, level: ThinkingLevel): GenerativeModel {
-                    ensureFirebaseInitialized()
-                    return Firebase.ai.generativeModel(
-                        modelName = modelName,
-                        generationConfig = generationConfig {
-                            responseMimeType = "application/json"
-                            responseSchema = questionSchema
-                            maxOutputTokens = 8192
-                            thinkingConfig = thinkingConfig {
-                                thinkingLevel = level
-                            }
-                        }
-                    )
-                }
-
-                val safePrimaryName = if (settings.geminiModel in SUPPORTED_GEMINI_MODELS) {
-                    settings.geminiModel
-                } else {
-                    "gemini-4-hydrogen"
-                }
-                val primaryModel by lazy {
-                    createStructuredModel(safePrimaryName, thinkingLevelForModel(safePrimaryName))
-                }
-                val fallbackModel by lazy {
-                    createStructuredModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL)
-                }
-                val userContent = buildMultimodalUserContent(promptText, attachments)
-
-                suspend fun streamFrom(model: GenerativeModel): String {
-                    val buf = StringBuilder()
-                    model.generateContentStream(userContent).collect { chunk ->
-                        val delta = chunk.text
-                        if (!delta.isNullOrEmpty()) buf.append(delta)
-                    }
-                    return buf.toString()
-                }
-
-                if (safePrimaryName == "gemini-3.5-flash-lite") {
-                    withTimeout(FALLBACK_TIMEOUT_MS) { streamFrom(fallbackModel) }
-                } else {
-                    try {
-                        withTimeout(PRIMARY_TIMEOUT_MS) { streamFrom(primaryModel) }
-                    } catch (e: TimeoutCancellationException) {
-                        currentCoroutineContext().ensureActive()
-                        Log.w(TAG, "Structured question bank primary timed out; falling back", e)
-                        withTimeout(FALLBACK_TIMEOUT_MS) { streamFrom(fallbackModel) }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        if (!isTransientFailure(e)) throw e
-                        Log.w(TAG, "Structured question bank primary transient failure; falling back", e)
-                        withTimeout(FALLBACK_TIMEOUT_MS) { streamFrom(fallbackModel) }
-                    }
-                }
-            }
-            AiProvider.CUSTOM_OPENAI -> {
-                val jsonPrompt = buildTextOnlyAttachmentPrompt(
-                    "$promptText\nReturn ONLY valid raw JSON matching: {\"questions\":[{\"question\":\"...\",\"marks\":\"5 Marks\",\"difficulty\":\"Medium\",\"answer\":\"...\"}]}",
-                    attachments
-                )
-                executeCustomOpenAiRequest(
-                    settings,
-                    listOf(
-                        OpenAiMessage("system", "You return strictly valid raw JSON with no markdown fences."),
-                        OpenAiMessage("user", jsonPrompt)
-                    )
-                )
-            }
+        val userMessage = buildMultimodalUserMessage(promptText, attachments)
+        val messages = JSONArray().apply {
+            put(textMessage("system", "You return strictly valid raw JSON with no markdown fences or extra commentary."))
+            put(userMessage)
         }
-
-        if (rawJson.isBlank()) {
-            throw IllegalStateException("Model returned an empty question bank response.")
-        }
-
-        val root = org.json.JSONObject(rawJson)
+        val rawJson = executeChatCompletion(settings, messages)
+        val root = JSONObject(extractJsonObject(rawJson))
         val arr = root.getJSONArray("questions")
         val now = System.currentTimeMillis()
         val items = buildList {
@@ -443,120 +318,16 @@ class AiServiceManager(
                 appendLine("Read all text, diagrams, formulas, and topics visible in the attached camera photos or documents carefully.")
             }
             appendLine()
-            appendLine("Return a crisp topicTitle, a 2-sentence overview, 5 to 7 concise keyPoints summarizing the core ideas, 4 to 8 keyTerms (definitions/formulas/buzzwords), and 4 to 6 potentialQuestions that are highly likely to appear in university exams with marks, likelihood (High or Medium), whyItMatters, and a concise answerOutline.")
+            appendLine("Return ONLY raw JSON matching: {\"topicTitle\":\"...\",\"overview\":\"...\",\"keyPoints\":[\"...\"],\"keyTerms\":[\"...\"],\"potentialQuestions\":[{\"question\":\"...\",\"marks\":\"5 Marks\",\"likelihood\":\"High\",\"whyItMatters\":\"...\",\"answerOutline\":\"...\"}]}")
         }
 
-        val rawJson = when (settings.aiProvider) {
-            AiProvider.GEMINI_BUILTIN -> {
-                val analysisSchema = Schema.obj(
-                    properties = mapOf(
-                        "topicTitle" to Schema.string(description = "Concise title of the study topic"),
-                        "overview" to Schema.string(description = "2-sentence executive summary of the material"),
-                        "keyPoints" to Schema.array(
-                            items = Schema.string(description = "Concise high-yield revision takeaway"),
-                            description = "5 to 7 key summary points"
-                        ),
-                        "keyTerms" to Schema.array(
-                            items = Schema.string(description = "Important keyword, concept, law, or formula"),
-                            description = "4 to 8 key terms or formulas"
-                        ),
-                        "potentialQuestions" to Schema.array(
-                            items = Schema.obj(
-                                properties = mapOf(
-                                    "question" to Schema.string(description = "Likely university exam question"),
-                                    "marks" to Schema.enumeration(
-                                        values = listOf("2 Marks", "5 Marks", "10 Marks", "15 Marks", "Numerical"),
-                                        description = "Expected exam marks pattern"
-                                    ),
-                                    "likelihood" to Schema.enumeration(
-                                        values = listOf("High", "Medium"),
-                                        description = "Exam probability level"
-                                    ),
-                                    "whyItMatters" to Schema.string(description = "Short 1-sentence reason examiners test this"),
-                                    "answerOutline" to Schema.string(description = "Structured key points or formula needed to score full marks")
-                                )
-                            ),
-                            description = "4 to 6 highlighted potential exam questions"
-                        )
-                    )
-                )
-
-                fun createModel(modelName: String, level: ThinkingLevel): GenerativeModel {
-                    ensureFirebaseInitialized()
-                    return Firebase.ai.generativeModel(
-                        modelName = modelName,
-                        generationConfig = generationConfig {
-                            responseMimeType = "application/json"
-                            responseSchema = analysisSchema
-                            maxOutputTokens = 8192
-                            thinkingConfig = thinkingConfig {
-                                thinkingLevel = level
-                            }
-                        }
-                    )
-                }
-
-                val safePrimaryName = if (settings.geminiModel in SUPPORTED_GEMINI_MODELS) {
-                    settings.geminiModel
-                } else {
-                    "gemini-4-hydrogen"
-                }
-                val primaryModel by lazy {
-                    createModel(safePrimaryName, thinkingLevelForModel(safePrimaryName))
-                }
-                val fallbackModel by lazy {
-                    createModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL)
-                }
-                val userContent = buildMultimodalUserContent(promptText, attachments)
-
-                suspend fun streamFrom(model: GenerativeModel): String {
-                    val buf = StringBuilder()
-                    model.generateContentStream(userContent).collect { chunk ->
-                        val delta = chunk.text
-                        if (!delta.isNullOrEmpty()) buf.append(delta)
-                    }
-                    return buf.toString()
-                }
-
-                if (safePrimaryName == "gemini-3.5-flash-lite") {
-                    withTimeout(FALLBACK_TIMEOUT_MS) { streamFrom(fallbackModel) }
-                } else {
-                    try {
-                        withTimeout(PRIMARY_TIMEOUT_MS) { streamFrom(primaryModel) }
-                    } catch (e: TimeoutCancellationException) {
-                        currentCoroutineContext().ensureActive()
-                        Log.w(TAG, "Study analyzer primary timed out; falling back", e)
-                        withTimeout(FALLBACK_TIMEOUT_MS) { streamFrom(fallbackModel) }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        if (!isTransientFailure(e)) throw e
-                        Log.w(TAG, "Study analyzer primary transient failure; falling back", e)
-                        withTimeout(FALLBACK_TIMEOUT_MS) { streamFrom(fallbackModel) }
-                    }
-                }
-            }
-            AiProvider.CUSTOM_OPENAI -> {
-                val jsonPrompt = buildTextOnlyAttachmentPrompt(
-                    "$promptText\nReturn ONLY raw JSON matching: {\"topicTitle\":\"...\",\"overview\":\"...\",\"keyPoints\":[\"...\"],\"keyTerms\":[\"...\"],\"potentialQuestions\":[{\"question\":\"...\",\"marks\":\"5 Marks\",\"likelihood\":\"High\",\"whyItMatters\":\"...\",\"answerOutline\":\"...\"}]}",
-                    attachments
-                )
-                executeCustomOpenAiRequest(
-                    settings,
-                    listOf(
-                        OpenAiMessage("system", "You return strictly valid raw JSON with no markdown fences."),
-                        OpenAiMessage("user", jsonPrompt)
-                    )
-                )
-            }
+        val userMessage = buildMultimodalUserMessage(promptText, attachments)
+        val messages = JSONArray().apply {
+            put(textMessage("system", "You return strictly valid raw JSON with no markdown fences or extra commentary."))
+            put(userMessage)
         }
-
-        if (rawJson.isBlank()) {
-            throw IllegalStateException("Gemini returned an empty study analysis. Please retry.")
-        }
-
-        val cleaned = rawJson.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
-        val root = org.json.JSONObject(cleaned)
+        val rawJson = executeChatCompletion(settings, messages)
+        val root = JSONObject(extractJsonObject(rawJson))
 
         val keyPointsArr = root.optJSONArray("keyPoints")
         val keyPoints = buildList {
@@ -631,125 +402,26 @@ class AiServiceManager(
             }
         }
 
-        val reply = when (settings.aiProvider) {
-            AiProvider.GEMINI_BUILTIN -> {
-                val geminiHistory = history.takeLast(20).map { msg ->
-                    val historyText = buildString {
-                        if (msg.attachments.isNotEmpty()) {
-                            append("[Attached: ")
-                            append(msg.attachments.joinToString(", ") { it.displayName })
-                            append("]\n")
-                        }
-                        append(msg.content.ifBlank { "(Sent attachments)" })
+        val messages = JSONArray().apply {
+            put(textMessage("system", systemPrompt))
+            history.takeLast(20).forEach { msg ->
+                val historyText = buildString {
+                    if (msg.attachments.isNotEmpty()) {
+                        append("[Attached: ")
+                        append(msg.attachments.joinToString(", ") { it.displayName })
+                        append("]\n")
                     }
-                    content(role = if (msg.isUser) "user" else "model") {
-                        text(historyText)
-                    }
+                    append(msg.content.ifBlank { "(Sent attachments)" })
                 }
-                val userContent = buildMultimodalUserContent(effectivePrompt, attachments)
-                runGeminiWithFailover(
-                    preferredModel = settings.geminiModel,
-                    systemPrompt = systemPrompt
-                ) { model ->
-                    val chat = model.startChat(history = geminiHistory)
-                    val buffer = StringBuilder()
-                    chat.sendMessageStream(userContent).collect { chunk ->
-                        val delta = chunk.text
-                        if (!delta.isNullOrEmpty()) {
-                            buffer.append(delta)
-                            onChunk(buffer.toString())
-                        }
-                    }
-                    buffer.toString()
-                }
+                put(textMessage(if (msg.isUser) "user" else "assistant", historyText))
             }
-            AiProvider.CUSTOM_OPENAI -> {
-                val augmentedPrompt = buildTextOnlyAttachmentPrompt(effectivePrompt, attachments)
-                val openAiMessages = buildList {
-                    add(OpenAiMessage("system", systemPrompt))
-                    history.takeLast(20).forEach { msg ->
-                        add(OpenAiMessage(if (msg.isUser) "user" else "assistant", msg.content))
-                    }
-                    add(OpenAiMessage("user", augmentedPrompt))
-                }
-                val text = executeCustomOpenAiRequest(settings, openAiMessages)
-                onChunk(text)
-                text
-            }
+            put(buildMultimodalUserMessage(effectivePrompt, attachments))
         }
 
-        if (reply.isBlank()) {
-            throw IllegalStateException("Model returned an empty reply. Please retry.")
-        }
+        val reply = executeChatCompletion(settings, messages)
+        onChunk(reply)
         settingsRepository.incrementDailyUsage()
         return reply
-    }
-
-    private suspend fun buildMultimodalUserContent(
-        promptText: String,
-        attachments: List<ChatAttachment>
-    ) = withContext(Dispatchers.IO) {
-        val loadedParts = attachments.mapNotNull { att ->
-            val file = File(att.localPath)
-            if (!file.exists()) return@mapNotNull null
-            att to file
-        }
-        content(role = "user") {
-            loadedParts.forEach { (att, file) ->
-                when {
-                    att.isImage -> {
-                        val bitmap = BitmapFactory.decodeFile(file.absolutePath)
-                        if (bitmap != null) {
-                            image(bitmap)
-                        } else {
-                            inlineData(file.readBytes(), att.mimeType)
-                        }
-                    }
-                    isReadableTextMime(att.mimeType, att.displayName) -> {
-                        val fileText = runCatching { file.readText(Charsets.UTF_8) }
-                            .getOrDefault("")
-                            .take(100_000)
-                        text("Attached file (${att.displayName}):\n```\n$fileText\n```")
-                    }
-                    else -> {
-                        inlineData(file.readBytes(), att.mimeType.ifBlank { "application/octet-stream" })
-                    }
-                }
-            }
-            text(promptText)
-        }
-    }
-
-    private suspend fun buildTextOnlyAttachmentPrompt(
-        promptText: String,
-        attachments: List<ChatAttachment>
-    ): String = withContext(Dispatchers.IO) {
-        if (attachments.isEmpty()) return@withContext promptText
-        buildString {
-            attachments.forEach { att ->
-                val file = File(att.localPath)
-                if (file.exists() && isReadableTextMime(att.mimeType, att.displayName)) {
-                    val content = runCatching { file.readText(Charsets.UTF_8) }
-                        .getOrDefault("")
-                        .take(40_000)
-                    appendLine("Attached file (${att.displayName}):")
-                    appendLine(content)
-                    appendLine()
-                } else {
-                    appendLine("[Attached binary file: ${att.displayName} (${att.mimeType}) — switch to Gemini Built-in in Settings for native image/PDF/audio vision]")
-                }
-            }
-            append(promptText)
-        }
-    }
-
-    private fun isReadableTextMime(mimeType: String, displayName: String): Boolean {
-        val lowerMime = mimeType.lowercase()
-        if (lowerMime.startsWith("text/") || lowerMime == "application/json" || lowerMime == "application/xml") {
-            return true
-        }
-        val ext = displayName.substringAfterLast('.', "").lowercase()
-        return ext in setOf("txt", "md", "markdown", "csv", "json", "xml", "html", "htm", "srt", "log", "kt", "java", "py", "js", "ts", "tsx", "jsx", "c", "cpp", "h", "go", "rs", "yaml", "yml", "sh")
     }
 
     suspend fun generateImage(
@@ -758,100 +430,344 @@ class AiServiceManager(
     ): Bitmap {
         val settings = settingsRepository.settings.first()
         checkUsageLimit(settings)
+        val apiKey = requireApiKey(settings)
 
-        val model by lazy {
-            ensureFirebaseInitialized()
-            Firebase.ai.generativeModel(
-                modelName = IMAGE_MODEL_NAME,
-                generationConfig = generationConfig {
-                    responseModalities = listOf(ResponseModality.IMAGE)
-                    imageConfig = ImageConfig.builder()
-                        .setAspectRatio(aspectOption.ratio)
-                        .setImageSize(ImageSize.SIZE_1K)
-                        .build()
-                }
-            )
+        val payload = JSONObject().apply {
+            put("model", XKIRO_FREE_IMAGE_MODEL)
+            put("prompt", prompt)
+            put("n", 1)
+            put("size", aspectOption.sizeSpec)
         }
 
         val bitmap = withTimeout(IMAGE_TIMEOUT_MS) {
-            val response = model.generateContent(prompt)
-            response.candidates.firstOrNull()
-                ?.content?.parts
-                ?.filterIsInstance<ImagePart>()
-                ?.firstOrNull()
-                ?.image
-        } ?: throw IllegalStateException(
-            "No image was returned by the model. Try a clearer descriptive prompt or verify Firebase Blaze billing for image generation."
-        )
+            withContext(Dispatchers.IO) {
+                val client = buildClient(45L)
+                val request = Request.Builder()
+                    .url("$XKIRO_BASE_URL/images/generations")
+                    .header("Authorization", "Bearer $apiKey")
+                    .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
 
-        settingsRepository.incrementDailyUsage()
-        return bitmap
-    }
-
-    suspend fun editImage(
-        inputBitmap: Bitmap,
-        instruction: String
-    ): Bitmap {
-        val settings = settingsRepository.settings.first()
-        checkUsageLimit(settings)
-
-        val model by lazy {
-            ensureFirebaseInitialized()
-            Firebase.ai.generativeModel(
-                modelName = IMAGE_MODEL_NAME,
-                generationConfig = generationConfig {
-                    responseModalities = listOf(ResponseModality.IMAGE)
+                val responseJson = client.newCall(request).execute().use { response ->
+                    val body = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        throw IllegalStateException(formatApiError("xKiro Free Image API", response.code, body, response.message))
+                    }
+                    JSONObject(body)
                 }
-            )
-        }
 
-        val bitmap = withTimeout(IMAGE_TIMEOUT_MS) {
-            val response = model.generateContent(
-                content {
-                    image(inputBitmap)
-                    text(instruction)
-                }
-            )
-            response.candidates.firstOrNull()
-                ?.content?.parts
-                ?.filterIsInstance<ImagePart>()
-                ?.firstOrNull()
-                ?.image
-        } ?: throw IllegalStateException("AI image editing did not return an image.")
-
-        settingsRepository.incrementDailyUsage()
-        return bitmap
-    }
-
-    private suspend fun executeCustomOpenAiRequest(
-        settings: AppSettings,
-        messages: List<OpenAiMessage>
-    ): String {
-        if (settings.customApiKey.isBlank()) {
-            throw IllegalStateException(
-                "Custom API key is not configured. Add your API key in Settings or switch to Gemini (Built-in)."
-            )
-        }
-        val baseUrl = settings.customBaseUrl.ifBlank { "https://api.openai.com/v1/" }
-        if (!baseUrl.startsWith("https://") && !baseUrl.startsWith("http://")) {
-            throw IllegalArgumentException("Custom API Base URL must start with https:// or http://")
-        }
-        val timeoutMs = settings.requestTimeoutSeconds * 1000L
-        return withTimeout(timeoutMs) {
-            val service = OpenAiClientFactory.create(baseUrl, settings.requestTimeoutSeconds.toLong())
-            val response = service.createChatCompletion(
-                authorization = "Bearer ${settings.customApiKey}",
-                request = OpenAiChatRequest(
-                    model = settings.customModel.ifBlank { "gpt-4o-mini" },
-                    messages = messages
-                )
-            )
-            if (!response.isSuccessful) {
-                val errBody = response.errorBody()?.string()?.take(240).orEmpty()
-                throw IllegalStateException("API error ${response.code()}: ${errBody.ifBlank { response.message() }}")
+                resolveImageJobToBitmap(client, apiKey, responseJson)
             }
-            response.body()?.choices?.firstOrNull()?.message?.content
-                ?: throw IllegalStateException("Custom provider returned an empty response.")
+        }
+
+        settingsRepository.incrementDailyUsage()
+        return bitmap
+    }
+
+    private suspend fun resolveFreeModelForRequest(settings: AppSettings): String {
+        val candidate = settings.xkiroModel.trim()
+        val liveFree = fetchFreeModels(forceRefresh = false)
+        if (candidate.isNotBlank() && (candidate in liveFree || candidate.endsWith(":free", ignoreCase = true))) {
+            return candidate
+        }
+        val selected = liveFree.firstOrNull() ?: XKIRO_DEFAULT_FREE_MODEL
+        if (selected != settings.xkiroModel) {
+            settingsRepository.setXkiroModel(selected)
+        }
+        return selected
+    }
+
+    private suspend fun executeChatCompletion(
+        settings: AppSettings,
+        messages: JSONArray
+    ): String {
+        val apiKey = requireApiKey(settings)
+        val timeoutSec = settings.requestTimeoutSeconds.toLong().coerceIn(15L, 90L)
+        val primaryModel = resolveFreeModelForRequest(settings)
+
+        val firstAttempt = sendChatRequest(apiKey, primaryModel, messages, timeoutSec)
+        if (firstAttempt.isSuccess) {
+            return firstAttempt.getOrThrow()
+        }
+
+        val error = firstAttempt.exceptionOrNull()
+        val shouldRetryWithLiveFree = error is HttpApiException && error.code in setOf(402, 403, 404, 429, 503)
+        if (shouldRetryWithLiveFree) {
+            val freshFreeModels = fetchFreeModels(forceRefresh = true)
+            val fallbackModel = freshFreeModels.firstOrNull { it != primaryModel }
+            if (fallbackModel != null) {
+                val retryAttempt = sendChatRequest(apiKey, fallbackModel, messages, timeoutSec)
+                if (retryAttempt.isSuccess) {
+                    settingsRepository.setXkiroModel(fallbackModel)
+                    return retryAttempt.getOrThrow()
+                }
+            }
+        }
+
+        throw error ?: IllegalStateException("xKiro free model request failed.")
+    }
+
+    private suspend fun sendChatRequest(
+        apiKey: String,
+        model: String,
+        messages: JSONArray,
+        timeoutSec: Long
+    ): Result<String> = runCatching {
+        withTimeout(timeoutSec * 1000L) {
+            withContext(Dispatchers.IO) {
+                val payload = JSONObject().apply {
+                    put("model", model)
+                    put("messages", messages)
+                    put("temperature", 0.7)
+                }
+                val client = buildClient(timeoutSec)
+                val request = Request.Builder()
+                    .url("$XKIRO_BASE_URL/chat/completions")
+                    .header("Authorization", "Bearer $apiKey")
+                    .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
+
+                client.newCall(request).execute().use { response ->
+                    val rawBody = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        throw HttpApiException(
+                            code = response.code,
+                            message = formatApiError("xKiro API ($model)", response.code, rawBody, response.message)
+                        )
+                    }
+                    val root = JSONObject(rawBody)
+                    val choices = root.optJSONArray("choices")
+                    val firstMsg = choices?.optJSONObject(0)?.optJSONObject("message")
+                    val content = extractMessageText(firstMsg)
+                    if (content.isBlank()) {
+                        throw IllegalStateException("xKiro API returned an empty response. Please try again.")
+                    }
+                    content
+                }
+            }
         }
     }
+
+    private suspend fun resolveImageJobToBitmap(
+        client: OkHttpClient,
+        apiKey: String,
+        initialJson: JSONObject
+    ): Bitmap {
+        extractBitmapFromImageData(client, initialJson)?.let { return it }
+
+        val jobId = initialJson.optString("id", "").ifBlank {
+            initialJson.optString("job_id", "")
+        }
+        if (jobId.isBlank()) {
+            throw IllegalStateException("xKiro Image API did not return an image or job ID.")
+        }
+
+        var waitMs = 2_000L
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            delay(waitMs)
+            waitMs = (waitMs * 3 / 2).coerceAtMost(8_000L)
+
+            val pollRequest = Request.Builder()
+                .url("$XKIRO_BASE_URL/images/generations/$jobId")
+                .header("Authorization", "Bearer $apiKey")
+                .get()
+                .build()
+
+            val jobJson = client.newCall(pollRequest).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    throw IllegalStateException(formatApiError("xKiro Image Job", response.code, body, response.message))
+                }
+                JSONObject(body)
+            }
+
+            val status = jobJson.optString("status", "").lowercase()
+            if (status == "failed" || status == "blocked" || status == "cancelled" || status == "error") {
+                val errMsg = jobJson.optJSONObject("error")?.optString("message").orEmpty()
+                throw IllegalStateException(errMsg.ifBlank { "Image generation $status." })
+            }
+            if (status == "succeeded" || status == "completed" || jobJson.has("data")) {
+                extractBitmapFromImageData(client, jobJson)?.let { return it }
+                if (status == "succeeded" || status == "completed") {
+                    throw IllegalStateException("Image job completed without image data.")
+                }
+            }
+        }
+    }
+
+    private fun extractBitmapFromImageData(client: OkHttpClient, json: JSONObject): Bitmap? {
+        val data = json.optJSONArray("data") ?: return null
+        if (data.length() == 0) return null
+        val first = data.optJSONObject(0) ?: return null
+
+        val b64 = first.optString("b64_json", "")
+        if (b64.isNotBlank()) {
+            val bytes = Base64.decode(b64, Base64.DEFAULT)
+            return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        }
+
+        val url = first.optString("url", "")
+        if (url.isNotBlank()) {
+            val downloadReq = Request.Builder().url(url).get().build()
+            client.newCall(downloadReq).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    throw IllegalStateException("Failed to download generated image (HTTP ${resp.code}).")
+                }
+                val bytes = resp.body?.bytes() ?: return null
+                return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            }
+        }
+        return null
+    }
+
+    private fun textMessage(role: String, content: String): JSONObject =
+        JSONObject().apply {
+            put("role", role)
+            put("content", content)
+        }
+
+    private suspend fun buildMultimodalUserMessage(
+        promptText: String,
+        attachments: List<ChatAttachment>
+    ): JSONObject = withContext(Dispatchers.IO) {
+        if (attachments.isEmpty()) {
+            return@withContext textMessage("user", promptText)
+        }
+
+        val imageParts = mutableListOf<JSONObject>()
+        val textPrefix = StringBuilder()
+
+        attachments.forEach { att ->
+            val file = File(att.localPath)
+            if (!file.exists()) return@forEach
+            when {
+                att.isImage -> {
+                    val dataUrl = encodeImageFileAsDataUrl(file)
+                    if (dataUrl != null) {
+                        imageParts.add(
+                            JSONObject().apply {
+                                put("type", "image_url")
+                                put(
+                                    "image_url",
+                                    JSONObject().apply {
+                                        put("url", dataUrl)
+                                    }
+                                )
+                            }
+                        )
+                    }
+                }
+                isReadableTextMime(att.mimeType, att.displayName) -> {
+                    val content = runCatching { file.readText(Charsets.UTF_8) }
+                        .getOrDefault("")
+                        .take(40_000)
+                    textPrefix.appendLine("Attached file (${att.displayName}):")
+                    textPrefix.appendLine(content)
+                    textPrefix.appendLine()
+                }
+                else -> {
+                    textPrefix.appendLine("[Attached file: ${att.displayName} (${att.mimeType})]")
+                }
+            }
+        }
+
+        val combinedText = buildString {
+            if (textPrefix.isNotEmpty()) append(textPrefix)
+            append(promptText)
+        }
+
+        if (imageParts.isEmpty()) {
+            return@withContext textMessage("user", combinedText)
+        }
+
+        val contentArray = JSONArray().apply {
+            put(
+                JSONObject().apply {
+                    put("type", "text")
+                    put("text", combinedText)
+                }
+            )
+            imageParts.forEach { put(it) }
+        }
+        JSONObject().apply {
+            put("role", "user")
+            put("content", contentArray)
+        }
+    }
+
+    private fun encodeImageFileAsDataUrl(file: File): String? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        var sampleSize = 1
+        while (bounds.outWidth / sampleSize > 1280 || bounds.outHeight / sampleSize > 1280) {
+            sampleSize *= 2
+        }
+        val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        val bitmap = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return null
+        val bytes = ByteArrayOutputStream().use { baos ->
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 82, baos)
+            baos.toByteArray()
+        }
+        bitmap.recycle()
+        val encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
+        return "data:image/jpeg;base64,$encoded"
+    }
+
+    private fun extractMessageText(messageObj: JSONObject?): String {
+        if (messageObj == null) return ""
+        val raw = messageObj.opt("content") ?: return ""
+        return when (raw) {
+            is String -> raw
+            is JSONArray -> buildString {
+                for (i in 0 until raw.length()) {
+                    val part = raw.optJSONObject(i)
+                    val text = part?.optString("text", "").orEmpty()
+                    if (text.isNotEmpty()) append(text)
+                }
+            }
+            else -> raw.toString()
+        }
+    }
+
+    private fun extractJsonObject(raw: String): String {
+        val stripped = raw.trim()
+            .removePrefix("```json")
+            .removePrefix("```JSON")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+        val start = stripped.indexOf('{')
+        val end = stripped.lastIndexOf('}')
+        return if (start >= 0 && end > start) {
+            stripped.substring(start, end + 1)
+        } else {
+            stripped
+        }
+    }
+
+    private fun formatApiError(prefix: String, code: Int, body: String, fallbackMessage: String): String {
+        val parsed = runCatching {
+            val obj = JSONObject(body)
+            obj.optJSONObject("error")?.optString("message")
+                ?.takeIf { it.isNotBlank() }
+                ?: obj.optString("message").takeIf { it.isNotBlank() }
+        }.getOrNull()
+        val detail = parsed ?: body.take(240).ifBlank { fallbackMessage }
+        return "$prefix error $code: $detail"
+    }
+
+    private fun isReadableTextMime(mimeType: String, displayName: String): Boolean {
+        val lowerMime = mimeType.lowercase()
+        if (lowerMime.startsWith("text/") || lowerMime == "application/json" || lowerMime == "application/xml") {
+            return true
+        }
+        val ext = displayName.substringAfterLast('.', "").lowercase()
+        return ext in setOf(
+            "txt", "md", "markdown", "csv", "json", "xml", "html", "htm", "srt", "log",
+            "kt", "java", "py", "js", "ts", "tsx", "jsx", "c", "cpp", "h", "go", "rs", "yaml", "yml", "sh"
+        )
+    }
+
+    private class HttpApiException(val code: Int, message: String) : IllegalStateException(message)
 }

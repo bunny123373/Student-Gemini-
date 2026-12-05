@@ -284,7 +284,7 @@ fun HomeScreen(
                         EmptyStateCard(
                             icon = Icons.Outlined.SearchOff,
                             title = "No matching tools",
-                            subtitle = "Tap Ask AI Chat above to ask Gemini directly, or clear your search.",
+                            subtitle = "Tap Ask AI Chat above to ask xKiro AI directly, or clear your search.",
                             actionLabel = "Clear search",
                             onAction = { searchQuery = "" }
                         )

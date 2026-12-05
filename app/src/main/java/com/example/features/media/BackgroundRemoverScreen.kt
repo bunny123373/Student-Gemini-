@@ -24,7 +24,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.LayersClear
 import androidx.compose.material.icons.outlined.Share
@@ -57,7 +56,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.core.FileUtils
-import com.example.services.AiServiceManager
 import com.example.services.MediaProcessingService
 import com.example.services.ProcessedImageResult
 import com.example.ui.components.BaluSurfaceCard
@@ -77,7 +75,6 @@ private enum class CutoutBackdrop(val label: String, val colorInt: Int?) {
 @Composable
 fun BackgroundRemoverScreen(
     mediaService: MediaProcessingService,
-    aiService: AiServiceManager,
     isFavorite: Boolean,
     onBack: () -> Unit,
     onToggleFavorite: () -> Unit,
@@ -117,7 +114,7 @@ fun BackgroundRemoverScreen(
 
     ToolScaffold(
         title = "Background Remover",
-        subtitle = "Instant local cutout or AI studio isolation",
+        subtitle = "Instant free on-device cutout",
         isFavorite = isFavorite,
         onBack = onBack,
         onToggleFavorite = onToggleFavorite,
@@ -193,93 +190,35 @@ fun BackgroundRemoverScreen(
                     )
 
                     Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        PrimaryActionButton(
-                            text = "Instant Cutout",
-                            icon = Icons.Outlined.LayersClear,
-                            enabled = !isProcessing,
-                            onClick = {
-                                val src = sourceBitmap ?: return@PrimaryActionButton
-                                scope.launch {
-                                    isProcessing = true
-                                    statusText = "Removing background locally…"
-                                    errorMsg = null
-                                    runCatching {
-                                        mediaService.removeBackgroundLocal(
-                                            source = src,
-                                            tolerance = tolerance.roundToInt(),
-                                            backdropColor = selectedBackdrop.colorInt
-                                        )
-                                    }.onSuccess {
-                                        result = it
-                                        onRecordActivity("Removed background (${selectedBackdrop.label})")
-                                    }.onFailure {
-                                        errorMsg = it.localizedMessage ?: "Background removal failed"
-                                    }
-                                    isProcessing = false
+                    PrimaryActionButton(
+                        text = "Remove Background",
+                        icon = Icons.Outlined.LayersClear,
+                        enabled = !isProcessing,
+                        onClick = {
+                            val src = sourceBitmap ?: return@PrimaryActionButton
+                            scope.launch {
+                                isProcessing = true
+                                statusText = "Removing background locally…"
+                                errorMsg = null
+                                runCatching {
+                                    mediaService.removeBackgroundLocal(
+                                        source = src,
+                                        tolerance = tolerance.roundToInt(),
+                                        backdropColor = selectedBackdrop.colorInt
+                                    )
+                                }.onSuccess {
+                                    result = it
+                                    onRecordActivity("Removed background (${selectedBackdrop.label})")
+                                }.onFailure {
+                                    errorMsg = it.localizedMessage ?: "Background removal failed"
                                 }
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("bg_remover_local_button")
-                        )
-
-                        OutlinedButton(
-                            onClick = {
-                                val src = sourceBitmap ?: return@OutlinedButton
-                                scope.launch {
-                                    isProcessing = true
-                                    statusText = "AI isolating subject (15–45s)…"
-                                    errorMsg = null
-                                    runCatching {
-                                        val bgInstruction = when (selectedBackdrop) {
-                                            CutoutBackdrop.INDIGO -> "a clean solid #4F46E5 indigo studio background"
-                                            CutoutBackdrop.SLATE -> "a clean solid #0F172A dark charcoal studio background"
-                                            else -> "a pure solid #FFFFFF white seamless background with zero shadows"
-                                        }
-                                        val aiBitmap = aiService.editImage(
-                                            inputBitmap = src,
-                                            instruction = "Precisely cut out the main foreground subject keeping crisp edges, and replace the entire background with $bgInstruction. Do not alter the subject."
-                                        )
-                                        if (selectedBackdrop == CutoutBackdrop.TRANSPARENT) {
-                                            mediaService.removeBackgroundLocal(aiBitmap, 30, null)
-                                        } else {
-                                            val file = FileUtils.writeBitmapToCache(
-                                                context,
-                                                aiBitmap,
-                                                "ai_cutout_${System.currentTimeMillis()}.png"
-                                            )
-                                            ProcessedImageResult(
-                                                bitmap = aiBitmap,
-                                                file = file,
-                                                sizeBytes = file.length(),
-                                                width = aiBitmap.width,
-                                                height = aiBitmap.height,
-                                                mimeType = "image/png",
-                                                format = Bitmap.CompressFormat.PNG
-                                            )
-                                        }
-                                    }.onSuccess {
-                                        result = it
-                                        onRecordActivity("AI cutout (${selectedBackdrop.label})")
-                                    }.onFailure {
-                                        errorMsg = it.localizedMessage ?: "AI studio cutout failed"
-                                    }
-                                    isProcessing = false
-                                }
-                            },
-                            enabled = !isProcessing,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("bg_remover_ai_button")
-                        ) {
-                            Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("AI Cutout")
-                        }
-                    }
+                                isProcessing = false
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("bg_remover_local_button")
+                    )
                 }
             }
 

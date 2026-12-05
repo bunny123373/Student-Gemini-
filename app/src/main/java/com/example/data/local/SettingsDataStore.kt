@@ -8,7 +8,6 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import com.example.domain.model.AiProvider
 import com.example.domain.model.AppSettings
 import com.example.domain.model.ThemeMode
 import kotlinx.coroutines.flow.Flow
@@ -24,11 +23,9 @@ class SettingsDataStore(private val context: Context) {
     private object Keys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val LANGUAGE = stringPreferencesKey("language")
-        val AI_PROVIDER = stringPreferencesKey("ai_provider")
-        val GEMINI_MODEL = stringPreferencesKey("gemini_model")
-        val CUSTOM_BASE_URL = stringPreferencesKey("custom_base_url")
-        val CUSTOM_MODEL = stringPreferencesKey("custom_model")
-        val CUSTOM_API_KEY = stringPreferencesKey("custom_api_key")
+        // Reuse existing preference keys so previously saved xKiro settings persist smoothly.
+        val XKIRO_MODEL = stringPreferencesKey("custom_model")
+        val XKIRO_API_KEY = stringPreferencesKey("custom_api_key")
         val REQUEST_TIMEOUT = intPreferencesKey("request_timeout_seconds")
         val DEFAULT_IMAGE_QUALITY = intPreferencesKey("default_image_quality")
         val DAILY_USAGE_COUNT = intPreferencesKey("daily_usage_count")
@@ -44,19 +41,27 @@ class SettingsDataStore(private val context: Context) {
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
         val savedDate = prefs[Keys.DAILY_USAGE_DATE] ?: ""
         val usageCount = if (savedDate == todayKey()) prefs[Keys.DAILY_USAGE_COUNT] ?: 0 else 0
+        val savedModel = prefs[Keys.XKIRO_MODEL]?.trim().orEmpty()
+        val legacyNonFreeModels = setOf(
+            "gpt-4o-mini",
+            "deepseek/deepseek-v4-flash",
+            "deepseek/deepseek-v4-pro",
+            "openai/gpt-5.6-sol",
+            "qwen/qwen3-coder"
+        )
+        val normalizedModel = if (savedModel.isBlank() || savedModel in legacyNonFreeModels) {
+            "deepseek/deepseek-v4.1-flash:free"
+        } else {
+            savedModel
+        }
 
         AppSettings(
             themeMode = runCatching {
                 ThemeMode.valueOf(prefs[Keys.THEME_MODE] ?: ThemeMode.SYSTEM.name)
             }.getOrDefault(ThemeMode.SYSTEM),
             language = prefs[Keys.LANGUAGE] ?: "English",
-            aiProvider = runCatching {
-                AiProvider.valueOf(prefs[Keys.AI_PROVIDER] ?: AiProvider.GEMINI_BUILTIN.name)
-            }.getOrDefault(AiProvider.GEMINI_BUILTIN),
-            geminiModel = prefs[Keys.GEMINI_MODEL] ?: "gemini-4-hydrogen",
-            customBaseUrl = prefs[Keys.CUSTOM_BASE_URL] ?: "https://api.openai.com/v1/",
-            customModel = prefs[Keys.CUSTOM_MODEL] ?: "gpt-4o-mini",
-            customApiKey = prefs[Keys.CUSTOM_API_KEY] ?: "",
+            xkiroModel = normalizedModel,
+            xkiroApiKey = prefs[Keys.XKIRO_API_KEY] ?: "",
             requestTimeoutSeconds = (prefs[Keys.REQUEST_TIMEOUT] ?: 45).coerceIn(15, 90),
             defaultImageQuality = (prefs[Keys.DEFAULT_IMAGE_QUALITY] ?: 82).coerceIn(20, 100),
             dailyAiRequestsUsed = usageCount,
@@ -75,24 +80,12 @@ class SettingsDataStore(private val context: Context) {
         context.settingsDataStore.edit { it[Keys.LANGUAGE] = language }
     }
 
-    suspend fun setAiProvider(provider: AiProvider) {
-        context.settingsDataStore.edit { it[Keys.AI_PROVIDER] = provider.name }
+    suspend fun setXkiroModel(model: String) {
+        context.settingsDataStore.edit { it[Keys.XKIRO_MODEL] = model.trim() }
     }
 
-    suspend fun setGeminiModel(model: String) {
-        context.settingsDataStore.edit { it[Keys.GEMINI_MODEL] = model }
-    }
-
-    suspend fun setCustomBaseUrl(url: String) {
-        context.settingsDataStore.edit { it[Keys.CUSTOM_BASE_URL] = url.trim() }
-    }
-
-    suspend fun setCustomModel(model: String) {
-        context.settingsDataStore.edit { it[Keys.CUSTOM_MODEL] = model.trim() }
-    }
-
-    suspend fun setCustomApiKey(key: String) {
-        context.settingsDataStore.edit { it[Keys.CUSTOM_API_KEY] = key.trim() }
+    suspend fun setXkiroApiKey(key: String) {
+        context.settingsDataStore.edit { it[Keys.XKIRO_API_KEY] = key.trim() }
     }
 
     suspend fun setRequestTimeoutSeconds(seconds: Int) {

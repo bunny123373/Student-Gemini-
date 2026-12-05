@@ -13,7 +13,6 @@ import com.example.data.local.NoteEntity
 import com.example.data.local.QuestionBankDao
 import com.example.data.local.QuestionBankEntity
 import com.example.data.local.SettingsDataStore
-import com.example.domain.model.AiProvider
 import com.example.domain.model.AppSettings
 import com.example.domain.model.ChatMessage
 import com.example.domain.model.ChatThread
@@ -252,11 +251,8 @@ class SettingsRepositoryImpl(
     override val settings: Flow<AppSettings> = dataStore.settingsFlow
     override suspend fun setThemeMode(mode: ThemeMode) = dataStore.setThemeMode(mode)
     override suspend fun setLanguage(language: String) = dataStore.setLanguage(language)
-    override suspend fun setAiProvider(provider: AiProvider) = dataStore.setAiProvider(provider)
-    override suspend fun setGeminiModel(model: String) = dataStore.setGeminiModel(model)
-    override suspend fun setCustomBaseUrl(url: String) = dataStore.setCustomBaseUrl(url)
-    override suspend fun setCustomModel(model: String) = dataStore.setCustomModel(model)
-    override suspend fun setCustomApiKey(key: String) = dataStore.setCustomApiKey(key)
+    override suspend fun setXkiroModel(model: String) = dataStore.setXkiroModel(model)
+    override suspend fun setXkiroApiKey(key: String) = dataStore.setXkiroApiKey(key)
     override suspend fun setRequestTimeoutSeconds(seconds: Int) = dataStore.setRequestTimeoutSeconds(seconds)
     override suspend fun setDefaultImageQuality(quality: Int) = dataStore.setDefaultImageQuality(quality)
     override suspend fun incrementDailyUsage() = dataStore.incrementDailyUsage()

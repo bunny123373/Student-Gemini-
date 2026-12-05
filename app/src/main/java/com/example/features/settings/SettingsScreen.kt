@@ -23,10 +23,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.PrivacyTip
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -60,7 +62,6 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.FileUtils
 import com.example.core.FormatUtils
-import com.example.domain.model.AiProvider
 import com.example.domain.model.AppSettings
 import com.example.domain.model.ThemeMode
 import com.example.services.AiServiceManager
@@ -77,13 +78,11 @@ private val SUPPORTED_LANGUAGES = listOf(
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
+    onLoadFreeModels: suspend (Boolean) -> List<String>,
     onSetThemeMode: (ThemeMode) -> Unit,
     onSetLanguage: (String) -> Unit,
-    onSetAiProvider: (AiProvider) -> Unit,
-    onSetGeminiModel: (String) -> Unit,
-    onSetCustomBaseUrl: (String) -> Unit,
-    onSetCustomModel: (String) -> Unit,
-    onSetCustomApiKey: (String) -> Unit,
+    onSetXkiroModel: (String) -> Unit,
+    onSetXkiroApiKey: (String) -> Unit,
     onSetRequestTimeout: (Int) -> Unit,
     onSetDefaultImageQuality: (Int) -> Unit,
     onResetDailyUsage: () -> Unit,
@@ -97,14 +96,17 @@ fun SettingsScreen(
 
     var cacheSizeBytes by remember { mutableStateOf(0L) }
     var showApiKey by remember { mutableStateOf(false) }
-    var baseUrlInput by remember(settings.customBaseUrl) { mutableStateOf(settings.customBaseUrl) }
-    var customModelInput by remember(settings.customModel) { mutableStateOf(settings.customModel) }
-    var apiKeyInput by remember(settings.customApiKey) { mutableStateOf(settings.customApiKey) }
+    var freeModels by remember { mutableStateOf(AiServiceManager.FALLBACK_FREE_XKIRO_MODELS) }
+    var isLoadingModels by remember { mutableStateOf(false) }
+    var apiKeyInput by remember(settings.xkiroApiKey) { mutableStateOf(settings.xkiroApiKey) }
     var showPrivacyDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         cacheSizeBytes = FileUtils.getCacheSizeBytes(context)
+        isLoadingModels = true
+        freeModels = onLoadFreeModels(false)
+        isLoadingModels = false
     }
 
     if (showPrivacyDialog) {
@@ -115,8 +117,8 @@ fun SettingsScreen(
                 Text(
                     "Balu Tools processes images, PDFs, audio, videos, QR codes, passwords, and notes directly on your device whenever possible. " +
                         "Favorites, history, notes, and chat transcripts are stored locally using Room Database. " +
-                        "When you use cloud AI tools, your prompts are sent only to your selected AI provider (Built-in Gemini via Firebase AI Logic or your custom API endpoint). " +
-                        "Custom API keys remain in device-local DataStore preferences and are never shared."
+                        "When you use cloud AI tools, your prompts are sent directly to the xKiro API endpoint (api.xkiro.com/v1). " +
+                        "Any API key you enter remains in device-local DataStore preferences and is never shared."
                 )
             },
             confirmButton = {
@@ -131,7 +133,7 @@ fun SettingsScreen(
             title = { Text("About Balu Tools") },
             text = {
                 Text(
-                    "Balu Tools is a minimalist all-in-one AI, media, creator, and productivity utility suite engineered with Kotlin, Jetpack Compose, Material 3, Room, DataStore, Media3, and Firebase AI Logic.\n\nVersion ${stringResource(R.string.app_version_label)}"
+                    "Balu Tools is a minimalist all-in-one AI, media, creator, and productivity utility suite engineered with Kotlin, Jetpack Compose, Material 3, Room, DataStore, Media3, and xKiro API.\n\nVersion ${stringResource(R.string.app_version_label)}"
                 )
             },
             confirmButton = {
@@ -163,7 +165,7 @@ fun SettingsScreen(
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "Appearance, AI engine, media defaults & storage.",
+                        text = "Appearance, xKiro AI engine, media defaults & storage.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -281,133 +283,128 @@ fun SettingsScreen(
                 }
             }
 
-            // 2. AI Provider & API Key Configuration
+            // 2. xKiro Free-Only AI Configuration
             item(key = "ai_config_card") {
+                val hasBuiltInKey = remember { AiServiceManager.hasBuiltInXkiroKey() }
                 BaluSurfaceCard(modifier = Modifier.fillMaxWidth()) {
-                    SectionHeader(title = "AI Provider")
-                    Spacer(Modifier.height(8.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        AiProvider.entries.forEach { provider ->
+                        Column(modifier = Modifier.weight(1f)) {
+                            SectionHeader(title = "xKiro Free AI Engine")
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "Free models only (\$0) • Image: sensenova-u1.5-lite",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                if (!isLoadingModels) {
+                                    scope.launch {
+                                        isLoadingModels = true
+                                        freeModels = onLoadFreeModels(true)
+                                        isLoadingModels = false
+                                        snackbarHostState.showSnackbar("Loaded ${freeModels.size} free xKiro models")
+                                    }
+                                }
+                            },
+                            modifier = Modifier.testTag("refresh_free_models_button")
+                        ) {
+                            if (isLoadingModels) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = "Refresh free xKiro models"
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = "Select Free Model (${freeModels.size} available)",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        freeModels.forEach { model ->
                             FilterChip(
-                                selected = settings.aiProvider == provider,
-                                onClick = { onSetAiProvider(provider) },
-                                label = {
-                                    Text(
-                                        if (provider == AiProvider.GEMINI_BUILTIN) "Gemini Built-in" else "Custom API",
-                                        maxLines = 1
-                                    )
-                                },
+                                selected = settings.xkiroModel == model,
+                                onClick = { onSetXkiroModel(model) },
+                                label = { Text(model.substringAfterLast('/')) },
                                 shape = RoundedCornerShape(12.dp),
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                                     selectedLabelColor = MaterialTheme.colorScheme.primary
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("ai_provider_${provider.name.lowercase()}")
+                                )
                             )
                         }
                     }
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = settings.aiProvider.subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
 
-                    Spacer(Modifier.height(14.dp))
-                    if (settings.aiProvider == AiProvider.GEMINI_BUILTIN) {
-                        Text(
-                            text = "Gemini Model",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            AiServiceManager.SUPPORTED_GEMINI_MODELS.forEach { model ->
-                                FilterChip(
-                                    selected = settings.geminiModel == model,
-                                    onClick = { onSetGeminiModel(model) },
-                                    label = { Text(model) },
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                        selectedLabelColor = MaterialTheme.colorScheme.primary
-                                    )
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = apiKeyInput,
+                        onValueChange = { apiKeyInput = it },
+                        label = { Text("xKiro API Key") },
+                        placeholder = { Text("sk-xt-...") },
+                        supportingText = {
+                            Text(
+                                if (hasBuiltInKey && settings.xkiroApiKey.isBlank()) {
+                                    "Using XKIRO_API_KEY from AI Studio Secrets (enter a key above to override)"
+                                } else {
+                                    "Set XKIRO_API_KEY in AI Studio Secrets or enter your sk-xt-... key here"
+                                }
+                            )
+                        },
+                        singleLine = true,
+                        visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showApiKey = !showApiKey }) {
+                                Icon(
+                                    imageVector = if (showApiKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                    contentDescription = "Toggle API key visibility"
                                 )
                             }
-                        }
-                    } else {
-                        OutlinedTextField(
-                            value = baseUrlInput,
-                            onValueChange = { baseUrlInput = it },
-                            label = { Text("API Base URL") },
-                            placeholder = { Text("https://api.openai.com/v1/") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        OutlinedTextField(
-                            value = customModelInput,
-                            onValueChange = { customModelInput = it },
-                            label = { Text("Model ID") },
-                            placeholder = { Text("gpt-4o-mini") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        OutlinedTextField(
-                            value = apiKeyInput,
-                            onValueChange = { apiKeyInput = it },
-                            label = { Text("API Key") },
-                            placeholder = { Text("sk-...") },
-                            singleLine = true,
-                            visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
-                            trailingIcon = {
-                                IconButton(onClick = { showApiKey = !showApiKey }) {
-                                    Icon(
-                                        imageVector = if (showApiKey) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                                        contentDescription = "Toggle API key visibility"
-                                    )
-                                }
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("xkiro_api_key_input")
+                    )
+
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                onSetXkiroApiKey(apiKeyInput)
+                                scope.launch { snackbarHostState.showSnackbar("xKiro API key saved") }
                             },
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("custom_api_key_input")
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("save_xkiro_settings_button")
+                        ) {
+                            Text("Save API Key")
+                        }
+                        if (settings.xkiroApiKey.isNotEmpty()) {
+                            TextButton(
                                 onClick = {
-                                    onSetCustomBaseUrl(baseUrlInput)
-                                    onSetCustomModel(customModelInput)
-                                    onSetCustomApiKey(apiKeyInput)
-                                    scope.launch { snackbarHostState.showSnackbar("Custom API settings saved") }
-                                },
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.testTag("save_api_settings_button")
-                            ) {
-                                Text("Save Credentials")
-                            }
-                            if (settings.customApiKey.isNotEmpty()) {
-                                TextButton(
-                                    onClick = {
-                                        apiKeyInput = ""
-                                        onSetCustomApiKey("")
-                                        scope.launch { snackbarHostState.showSnackbar("API key cleared") }
-                                    }
-                                ) {
-                                    Text("Clear Key", color = MaterialTheme.colorScheme.error)
+                                    apiKeyInput = ""
+                                    onSetXkiroApiKey("")
+                                    scope.launch { snackbarHostState.showSnackbar("Saved API key cleared") }
                                 }
+                            ) {
+                                Text("Clear Key", color = MaterialTheme.colorScheme.error)
                             }
                         }
                     }

@@ -10,7 +10,6 @@ import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.core.AppContainer
-import com.example.core.configureAppCheck
 import com.example.domain.model.ThemeMode
 import com.example.navigation.BaluToolsApp
 import com.example.presentation.MainViewModel
@@ -19,9 +18,6 @@ import com.example.ui.theme.BaluToolsTheme
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        // STEP 1: Configure Firebase App Check with launch intent before any UI, ViewModels, or Firebase calls.
-        configureAppCheck(this, intent)
 
         enableEdgeToEdge()
 

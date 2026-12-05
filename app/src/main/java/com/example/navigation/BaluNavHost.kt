@@ -43,7 +43,6 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.core.AppContainer
-import com.example.domain.model.AiProvider
 import com.example.domain.model.NoteItem
 import com.example.domain.model.ToolCategory
 import com.example.domain.model.ToolIds
@@ -80,6 +79,7 @@ import com.example.presentation.DegreeAnalystViewModel
 import com.example.presentation.MainViewModel
 import com.example.presentation.StudentModeViewModel
 import com.example.presentation.StudentTab
+import com.example.services.AiServiceManager
 
 object BaluRoutes {
     const val HOME = "home"
@@ -134,24 +134,13 @@ fun BaluToolsApp(
 
     val showBottomBar = currentRoute in BOTTOM_TABS.map { it.route }
 
-    val providerSubtitle = remember(settings) {
-        if (settings.aiProvider == AiProvider.GEMINI_BUILTIN) {
-            "Gemini • ${settings.geminiModel}"
-        } else {
-            "Custom API • ${settings.customModel.ifBlank { "unconfigured" }}"
-        }
+    val shortXkiroModel = remember(settings.xkiroModel) {
+        settings.xkiroModel
+            .ifBlank { AiServiceManager.XKIRO_DEFAULT_FREE_MODEL }
+            .substringAfterLast('/')
     }
-
-    val modelBadgeLabel = remember(settings) {
-        if (settings.aiProvider == AiProvider.GEMINI_BUILTIN) {
-            settings.geminiModel
-                .replace("gemini-", "Gemini ")
-                .replace("-", " ")
-                .replaceFirstChar { it.uppercase() }
-        } else {
-            settings.customModel.ifBlank { "Custom API" }
-        }
-    }
+    val providerSubtitle = "xKiro Free • $shortXkiroModel"
+    val modelBadgeLabel = "xKiro Free • $shortXkiroModel"
 
     fun navigateToTab(route: String) {
         navController.navigate(route) {
@@ -285,13 +274,11 @@ fun BaluToolsApp(
             composable(BaluRoutes.SETTINGS) {
                 SettingsScreen(
                     settings = settings,
+                    onLoadFreeModels = container.aiServiceManager::fetchFreeModels,
                     onSetThemeMode = mainViewModel::setThemeMode,
                     onSetLanguage = mainViewModel::setLanguage,
-                    onSetAiProvider = mainViewModel::setAiProvider,
-                    onSetGeminiModel = mainViewModel::setGeminiModel,
-                    onSetCustomBaseUrl = mainViewModel::setCustomBaseUrl,
-                    onSetCustomModel = mainViewModel::setCustomModel,
-                    onSetCustomApiKey = mainViewModel::setCustomApiKey,
+                    onSetXkiroModel = mainViewModel::setXkiroModel,
+                    onSetXkiroApiKey = mainViewModel::setXkiroApiKey,
                     onSetRequestTimeout = mainViewModel::setRequestTimeoutSeconds,
                     onSetDefaultImageQuality = mainViewModel::setDefaultImageQuality,
                     onResetDailyUsage = mainViewModel::resetDailyUsage,
@@ -461,7 +448,6 @@ fun BaluToolsApp(
 
                     ToolIds.BG_REMOVER -> BackgroundRemoverScreen(
                         mediaService = container.mediaProcessingService,
-                        aiService = container.aiServiceManager,
                         isFavorite = isFav,
                         onBack = onBack,
                         onToggleFavorite = onToggleFav,

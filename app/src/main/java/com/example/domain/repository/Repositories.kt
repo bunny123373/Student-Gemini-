@@ -1,6 +1,5 @@
 package com.example.domain.repository
 
-import com.example.domain.model.AiProvider
 import com.example.domain.model.AppSettings
 import com.example.domain.model.ChatMessage
 import com.example.domain.model.HistoryItem
@@ -47,11 +46,8 @@ interface SettingsRepository {
     val settings: Flow<AppSettings>
     suspend fun setThemeMode(mode: ThemeMode)
     suspend fun setLanguage(language: String)
-    suspend fun setAiProvider(provider: AiProvider)
-    suspend fun setGeminiModel(model: String)
-    suspend fun setCustomBaseUrl(url: String)
-    suspend fun setCustomModel(model: String)
-    suspend fun setCustomApiKey(key: String)
+    suspend fun setXkiroModel(model: String)
+    suspend fun setXkiroApiKey(key: String)
     suspend fun setRequestTimeoutSeconds(seconds: Int)
     suspend fun setDefaultImageQuality(quality: Int)
     suspend fun incrementDailyUsage()

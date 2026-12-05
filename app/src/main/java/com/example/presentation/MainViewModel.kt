@@ -6,7 +6,6 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.core.AppContainer
-import com.example.domain.model.AiProvider
 import com.example.domain.model.AppSettings
 import com.example.domain.model.HistoryItem
 import com.example.domain.model.NoteItem
@@ -72,11 +71,8 @@ class MainViewModel(
     // Settings mutations
     fun setThemeMode(mode: ThemeMode) = viewModelScope.launch { settingsRepository.setThemeMode(mode) }
     fun setLanguage(language: String) = viewModelScope.launch { settingsRepository.setLanguage(language) }
-    fun setAiProvider(provider: AiProvider) = viewModelScope.launch { settingsRepository.setAiProvider(provider) }
-    fun setGeminiModel(model: String) = viewModelScope.launch { settingsRepository.setGeminiModel(model) }
-    fun setCustomBaseUrl(url: String) = viewModelScope.launch { settingsRepository.setCustomBaseUrl(url) }
-    fun setCustomModel(model: String) = viewModelScope.launch { settingsRepository.setCustomModel(model) }
-    fun setCustomApiKey(key: String) = viewModelScope.launch { settingsRepository.setCustomApiKey(key) }
+    fun setXkiroModel(model: String) = viewModelScope.launch { settingsRepository.setXkiroModel(model) }
+    fun setXkiroApiKey(key: String) = viewModelScope.launch { settingsRepository.setXkiroApiKey(key) }
     fun setRequestTimeoutSeconds(seconds: Int) = viewModelScope.launch { settingsRepository.setRequestTimeoutSeconds(seconds) }
     fun setDefaultImageQuality(quality: Int) = viewModelScope.launch { settingsRepository.setDefaultImageQuality(quality) }
     fun resetDailyUsage() = viewModelScope.launch { settingsRepository.resetDailyUsage() }
