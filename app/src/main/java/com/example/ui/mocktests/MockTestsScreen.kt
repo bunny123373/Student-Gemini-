@@ -14,22 +14,27 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.OutlinedFlag
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -40,31 +45,56 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.catalog.AuAcademicCatalog
+import com.example.domain.model.AcademicSubject
 import com.example.domain.model.MockAttemptDoc
 import com.example.domain.model.MockTestDoc
+import com.example.domain.model.StarQuestionDoc
 import com.example.domain.model.UserProfileDoc
 import com.example.presentation.ActiveMockExamState
+import com.example.presentation.LiveExamGenUiState
+import com.example.presentation.StarGenUiState
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MockTestsScreen(
     profile: UserProfileDoc,
     attempts: List<MockAttemptDoc>,
+    cloudStarQuestions: List<StarQuestionDoc>,
     activeExam: ActiveMockExamState?,
+    starGenState: StarGenUiState,
+    liveExamGenState: LiveExamGenUiState,
+    initialMode: Int = 0,
+    onEditCountdown: () -> Unit,
+    onGenerateLiveStarQs: (subject: AcademicSubject, focusUnit: Int?) -> Unit,
+    onClearStarGenError: () -> Unit,
+    onToggleStarMastered: (questionId: String) -> Unit,
+    onDeleteStarQuestion: (docId: String) -> Unit,
+    onGenerateLiveMockExam: (subject: AcademicSubject, questionCount: Int, difficulty: String) -> Unit,
+    onClearLiveExamError: () -> Unit,
+    onSpeak: (title: String, english: String, telugu: String) -> Unit,
+    onAskAi: (subjectId: String, subjectName: String, regulation: String, semester: Int, question: String) -> Unit,
     onStartTest: (MockTestDoc) -> Unit,
     onSelectAnswer: (questionId: String, optionIndex: Int) -> Unit,
     onToggleFlag: (questionId: String) -> Unit,
@@ -79,10 +109,82 @@ fun MockTestsScreen(
             onToggleFlag = onToggleFlag,
             onGoToQuestion = onGoToQuestion,
             onSubmitExam = onSubmitExam,
-            onExitExam = onExitExam
+            onExitExam = onExitExam,
+            onSpeak = onSpeak,
+            onAskAi = onAskAi
         )
         return
     }
+
+    var selectedMode by rememberSaveable(initialMode) { mutableIntStateOf(initialMode) } // 0 = Star Qs (LMR), 1 = Live AI Exams
+
+    val courseSubjects = remember(profile.selectedRegulation, profile.selectedCourseId) {
+        AuAcademicCatalog.getSubjects(
+            regulation = profile.selectedRegulation,
+            courseId = profile.selectedCourseId
+        )
+    }
+
+    val modeHeader: @Composable () -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "SIA Exam Ready Hub",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "${profile.selectedUniversity} • R${profile.selectedRegulation} • Live AI Star Qs & Timed PYQ Exams",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            SingleChoiceSegmentedButtonRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("exam_ready_mode_switcher")
+            ) {
+                val modes = listOf("Star Qs (LMR)", "Live AI Exams")
+                modes.forEachIndexed { idx, label ->
+                    SegmentedButton(
+                        selected = selectedMode == idx,
+                        onClick = { selectedMode = idx },
+                        shape = SegmentedButtonDefaults.itemShape(index = idx, count = modes.size),
+                        modifier = Modifier.testTag("exam_ready_mode_$idx")
+                    ) {
+                        Text(label, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+    }
+
+    if (selectedMode == 0) {
+        StarQsLmrPanel(
+            profile = profile,
+            subjects = courseSubjects,
+            cloudStarQuestions = cloudStarQuestions,
+            starGenState = starGenState,
+            onEditCountdown = onEditCountdown,
+            onGenerateLiveStarQs = onGenerateLiveStarQs,
+            onClearStarGenError = onClearStarGenError,
+            onToggleMastered = onToggleStarMastered,
+            onDeleteStarQuestion = onDeleteStarQuestion,
+            onSpeak = onSpeak,
+            onAskAi = onAskAi,
+            headerContent = modeHeader
+        )
+        return
+    }
+
+    // Mode 1: Live AI Exams + Timed Mock Tests + Cloud Score History
+    val defaultSubject = remember(courseSubjects, profile.selectedSemester) {
+        courseSubjects.firstOrNull { it.semester == profile.selectedSemester } ?: courseSubjects.firstOrNull()
+    }
+    var liveExamSubjectId by remember(defaultSubject?.id) { mutableStateOf(defaultSubject?.id) }
+    val selectedLiveSubject = courseSubjects.firstOrNull { it.id == liveExamSubjectId } ?: defaultSubject
+    var liveQuestionCount by remember { mutableIntStateOf(5) }
+    var liveDifficulty by remember { mutableStateOf("University PYQ") }
 
     var semesterFilter by remember { mutableIntStateOf(0) }
     val tests = remember(profile.selectedRegulation, profile.selectedCourseId, semesterFilter) {
@@ -98,18 +200,136 @@ fun MockTestsScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = "Online Timed Mock Tests",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Previous exam MCQs • Instant results • Bilingual English & తెలుగు explanations",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+        item { modeHeader() }
+
+        // Live AI PYQ Mock Exam Generator Card (Zero-Mock Live Gemini Generation)
+        if (selectedLiveSubject != null) {
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    shape = RoundedCornerShape(20.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Generate Live AI PYQ Exam",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Fresh timed MCQs generated live from your R${profile.selectedRegulation} syllabus with EN + తెలుగు answer keys",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            courseSubjects.forEach { sub ->
+                                FilterChip(
+                                    selected = liveExamSubjectId == sub.id,
+                                    onClick = {
+                                        liveExamSubjectId = sub.id
+                                        onClearLiveExamError()
+                                    },
+                                    label = { Text("S${sub.semester}: ${sub.title}", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(5, 10).forEach { count ->
+                                FilterChip(
+                                    selected = liveQuestionCount == count,
+                                    onClick = { liveQuestionCount = count },
+                                    label = { Text("$count MCQs") }
+                                )
+                            }
+                            listOf("University PYQ", "Tough Viva").forEach { diff ->
+                                FilterChip(
+                                    selected = liveDifficulty == diff,
+                                    onClick = { liveDifficulty = diff },
+                                    label = { Text(diff) }
+                                )
+                            }
+                        }
+
+                        Button(
+                            onClick = {
+                                onGenerateLiveMockExam(selectedLiveSubject, liveQuestionCount, liveDifficulty)
+                            },
+                            enabled = liveExamGenState !is LiveExamGenUiState.Generating,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("generate_live_exam_button")
+                        ) {
+                            if (liveExamGenState is LiveExamGenUiState.Generating) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text("Building Live Timed Exam via Gemini…")
+                            } else {
+                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Generate & Start $liveQuestionCount-Q Live Exam")
+                            }
+                        }
+
+                        if (liveExamGenState is LiveExamGenUiState.Error) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = liveExamGenState.message,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            onGenerateLiveMockExam(selectedLiveSubject, liveQuestionCount, liveDifficulty)
+                                        }
+                                    ) {
+                                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Retry")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -160,23 +380,30 @@ fun MockTestsScreen(
         }
 
         item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FilterChip(
-                    selected = semesterFilter == 0,
-                    onClick = { semesterFilter = 0 },
-                    label = { Text("All Sems") }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Syllabus Timed Practice Papers",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
                 )
-                (1..6).forEach { sem ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     FilterChip(
-                        selected = semesterFilter == sem,
-                        onClick = { semesterFilter = sem },
-                        label = { Text("Sem $sem") }
+                        selected = semesterFilter == 0,
+                        onClick = { semesterFilter = 0 },
+                        label = { Text("All Sems") }
                     )
+                    (1..6).forEach { sem ->
+                        FilterChip(
+                            selected = semesterFilter == sem,
+                            onClick = { semesterFilter = sem },
+                            label = { Text("Sem $sem") }
+                        )
+                    }
                 }
             }
         }
@@ -292,7 +519,7 @@ fun MockTestsScreen(
             }
         }
 
-        item { Spacer(Modifier.height(12.dp)) }
+        item { Spacer(Modifier.height(76.dp)) }
     }
 }
 
@@ -304,7 +531,9 @@ private fun ActiveMockExamView(
     onToggleFlag: (String) -> Unit,
     onGoToQuestion: (Int) -> Unit,
     onSubmitExam: () -> Unit,
-    onExitExam: () -> Unit
+    onExitExam: () -> Unit,
+    onSpeak: (title: String, english: String, telugu: String) -> Unit,
+    onAskAi: (subjectId: String, subjectName: String, regulation: String, semester: Int, question: String) -> Unit
 ) {
     BackHandler(onBack = onExitExam)
 
@@ -456,9 +685,47 @@ private fun ActiveMockExamView(
                             HorizontalDivider()
                             Text(q.explanationEnglish, style = MaterialTheme.typography.bodySmall)
                             Text(q.explanationTelugu, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        onSpeak(
+                                            "MCQ Explanation • ${state.test.subjectName}",
+                                            "${q.prompt}. Correct answer: ${q.options.getOrElse(q.correctIndex) { "" }}. ${q.explanationEnglish}",
+                                            q.explanationTelugu
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Listen", style = MaterialTheme.typography.labelMedium)
+                                }
+                                FilledTonalButton(
+                                    onClick = {
+                                        onAskAi(
+                                            state.test.subjectId,
+                                            state.test.subjectName,
+                                            state.test.regulation,
+                                            state.test.semester,
+                                            q.prompt
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Ask AI", style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
                         }
                     }
                 }
+                item { Spacer(Modifier.height(76.dp)) }
             }
         } else {
             val question = state.test.questions[state.currentQuestionIndex]

@@ -64,9 +64,11 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.catalog.AuAcademicCatalog
 import com.example.domain.model.AcademicSubject
+import com.example.domain.model.CommunityNoteDoc
 import com.example.domain.model.QuestionPaperDoc
 import com.example.domain.model.RecentViewDoc
 import com.example.domain.model.UserProfileDoc
+import com.example.ui.components.ExamCountdownCard
 import com.example.ui.components.RegulationBadge
 import java.util.Calendar
 
@@ -74,14 +76,18 @@ import java.util.Calendar
 fun HomeScreen(
     profile: UserProfileDoc,
     recentViews: List<RecentViewDoc>,
+    communityNotes: List<CommunityNoteDoc>,
+    totalStarCount: Int,
     onOpenSearch: () -> Unit,
     onOpenAcademicSelector: () -> Unit,
+    onEditCountdown: () -> Unit,
     onSelectCourse: (String) -> Unit,
     onSelectSemester: (Int) -> Unit,
     onOpenSubject: (String) -> Unit,
     onOpenPaper: (QuestionPaperDoc) -> Unit,
     onNavigateToPapers: () -> Unit,
-    onNavigateToMockTests: () -> Unit,
+    onNavigateToStarQs: () -> Unit,
+    onNavigateToLiveExams: () -> Unit,
     onLogQuickStudyMinutes: (Int) -> Unit,
     isPaperDownloaded: (String) -> Boolean
 ) {
@@ -342,6 +348,60 @@ fun HomeScreen(
             }
         }
 
+        // 3b. SIA Exam Countdown & Quick Launch Hub
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                ExamCountdownCard(
+                    examTitle = profile.nextExamTitle,
+                    examDateMillis = profile.nextExamDateMillis,
+                    masteredCount = profile.masteredQuestionIds.size.coerceAtMost(totalStarCount.coerceAtLeast(profile.masteredQuestionIds.size)),
+                    totalStarCount = totalStarCount,
+                    onEditCountdown = onEditCountdown
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = onNavigateToStarQs,
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("home_quick_star_qs")
+                    ) {
+                        Icon(Icons.Rounded.Star, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Star Qs", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
+                    }
+                    FilledTonalButton(
+                        onClick = onNavigateToPapers,
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("home_quick_solved_papers")
+                    ) {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("AI Papers", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
+                    }
+                    FilledTonalButton(
+                        onClick = onNavigateToLiveExams,
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("home_quick_live_exams")
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("AI Exams", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+        }
+
         // 4. Quick Course Selection Strip
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -373,8 +433,8 @@ fun HomeScreen(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SectionHeaderRow(
                     title = stringResource(R.string.section_continue_studying),
-                    actionLabel = "Mock Tests",
-                    onAction = onNavigateToMockTests
+                    actionLabel = "Exam Ready",
+                    onAction = onNavigateToStarQs
                 )
                 if (recentViews.isNotEmpty()) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -678,7 +738,60 @@ fun HomeScreen(
             }
         }
 
-        item { Spacer(Modifier.height(12.dp)) }
+        // 9b. Real Peer Community Notes Strip (Regulation-Isolated)
+        if (communityNotes.isNotEmpty()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Latest Peer Notes (R${profile.selectedRegulation})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(communityNotes.take(6), key = { it.docId }) { note ->
+                            Card(
+                                modifier = Modifier
+                                    .width(248.dp)
+                                    .clickable {
+                                        if (note.subjectId.isNotBlank()) onOpenSubject(note.subjectId)
+                                    },
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                                shape = RoundedCornerShape(16.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "${note.subjectName} • Unit ${note.unitNumber}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.secondary,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = note.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "By ${note.authorName}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item { Spacer(Modifier.height(76.dp)) }
     }
 }
 

@@ -13,12 +13,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
@@ -66,6 +68,7 @@ import com.example.data.catalog.AuAcademicCatalog
 import com.example.domain.model.AcademicSubject
 import com.example.domain.model.BookmarkDoc
 import com.example.domain.model.ChapterNote
+import com.example.domain.model.CommunityNoteDoc
 import com.example.domain.model.ExamQaItem
 import com.example.domain.model.StudyLanguageMode
 import com.example.domain.model.StudentNoteDoc
@@ -77,11 +80,13 @@ import com.example.ui.components.LanguageModeToggle
 @Composable
 fun SubjectDetailScreen(
     subject: AcademicSubject,
+    currentUserId: String,
     universityName: String,
     languageMode: StudyLanguageMode,
     completedTopicIds: List<String>,
     bookmarks: List<BookmarkDoc>,
     savedAiNotes: List<StudentNoteDoc>,
+    communityNotes: List<CommunityNoteDoc>,
     tutorState: AiTutorUiState,
     noteGenState: AiNoteGenState,
     onLanguageChange: (StudyLanguageMode) -> Unit,
@@ -93,6 +98,10 @@ fun SubjectDetailScreen(
     onGenerateAiNote: (topic: String) -> Unit,
     onSaveGeneratedNote: (title: String, en: String, te: String, shortA: String, longA: String) -> Unit,
     onDeleteSavedNote: (String) -> Unit,
+    onPublishCommunityNote: (unitNumber: Int, title: String, englishContent: String, teluguContent: String, examTip: String) -> Unit,
+    onDeleteCommunityNote: (String) -> Unit,
+    onSpeak: (title: String, english: String, telugu: String) -> Unit,
+    onAskContextualAi: (question: String) -> Unit,
     onRecordOpened: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -106,7 +115,7 @@ fun SubjectDetailScreen(
         AuAcademicCatalog.getCourseById(subject.courseId).name
     }
     var selectedTab by remember(subject.id) { mutableIntStateOf(0) }
-    val tabs = listOf("Notes", "Q&A & Defs", "Syllabus PDF", "AI Tutor")
+    val tabs = listOf("Notes", "Q&A & Defs", "Peer Notes", "Syllabus PDF", "AI Tutor")
 
     val subjectBookmarked = bookmarks.any { it.itemType == "MATERIAL" && it.itemId == subject.id }
 
@@ -192,7 +201,7 @@ fun SubjectDetailScreen(
                 }
             }
 
-            if (selectedTab == 0 || selectedTab == 1) {
+            if (selectedTab == 0 || selectedTab == 1 || selectedTab == 2) {
                 Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
                     LanguageModeToggle(
                         selectedMode = languageMode,
@@ -215,20 +224,34 @@ fun SubjectDetailScreen(
                     onShareText = onShareText,
                     onGenerateAiNote = onGenerateAiNote,
                     onSaveGeneratedNote = onSaveGeneratedNote,
-                    onDeleteSavedNote = onDeleteSavedNote
+                    onDeleteSavedNote = onDeleteSavedNote,
+                    onSpeak = onSpeak,
+                    onAskContextualAi = onAskContextualAi
                 )
                 1 -> SubjectQaTab(
                     subject = subject,
                     languageMode = languageMode,
-                    onShareText = onShareText
+                    onShareText = onShareText,
+                    onSpeak = onSpeak,
+                    onAskContextualAi = onAskContextualAi
                 )
-                2 -> SubjectSyllabusTab(
+                2 -> SubjectPeerNotesTab(
+                    subject = subject,
+                    currentUserId = currentUserId,
+                    languageMode = languageMode,
+                    communityNotes = communityNotes,
+                    onPublishNote = onPublishCommunityNote,
+                    onDeleteNote = onDeleteCommunityNote,
+                    onSpeak = onSpeak,
+                    onAskAi = onAskContextualAi
+                )
+                3 -> SubjectSyllabusTab(
                     subject = subject,
                     courseName = courseName,
                     universityName = universityName,
                     onDownloadSyllabusPdf = onDownloadSyllabusPdf
                 )
-                3 -> SubjectAiTutorTab(
+                4 -> SubjectAiTutorTab(
                     subject = subject,
                     universityName = universityName,
                     languageMode = languageMode,
@@ -255,7 +278,9 @@ private fun SubjectNotesTab(
     onShareText: (title: String, body: String) -> Unit,
     onGenerateAiNote: (topic: String) -> Unit,
     onSaveGeneratedNote: (title: String, en: String, te: String, shortA: String, longA: String) -> Unit,
-    onDeleteSavedNote: (String) -> Unit
+    onDeleteSavedNote: (String) -> Unit,
+    onSpeak: (title: String, english: String, telugu: String) -> Unit,
+    onAskContextualAi: (question: String) -> Unit
 ) {
     var aiTopicInput by remember { mutableStateOf("") }
 
@@ -286,6 +311,16 @@ private fun SubjectNotesTab(
                         "${subject.title} — Unit ${chapter.unitNumber}: ${chapter.title}",
                         "English:\n${chapter.englishExplanation}\n\nతెలుగు:\n${chapter.teluguExplanation}\n\nExam Guide:\n${chapter.examPrepGuide}"
                     )
+                },
+                onSpeak = {
+                    onSpeak(
+                        "Unit ${chapter.unitNumber} • ${chapter.title}",
+                        "${chapter.title}. ${chapter.englishExplanation}",
+                        chapter.teluguExplanation
+                    )
+                },
+                onAskAi = {
+                    onAskContextualAi("Unit ${chapter.unitNumber}: ${chapter.title}")
                 }
             )
         }
@@ -464,12 +499,35 @@ private fun SubjectNotesTab(
                                 color = MaterialTheme.colorScheme.secondary
                             )
                         }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { onSpeak(note.title, note.englishExplanation, note.teluguExplanation) },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Listen")
+                            }
+                            FilledTonalButton(
+                                onClick = { onAskContextualAi(note.title) },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Ask AI")
+                            }
+                        }
                     }
                 }
             }
         }
 
-        item { Spacer(Modifier.height(16.dp)) }
+        item { Spacer(Modifier.height(76.dp)) }
     }
 }
 
@@ -481,7 +539,9 @@ private fun ChapterNoteCard(
     isBookmarked: Boolean,
     onToggleCompleted: () -> Unit,
     onToggleBookmark: () -> Unit,
-    onShare: () -> Unit
+    onShare: () -> Unit,
+    onSpeak: () -> Unit,
+    onAskAi: () -> Unit
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -605,6 +665,30 @@ private fun ChapterNoteCard(
                     }
                 }
             }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onSpeak,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Listen")
+                }
+                FilledTonalButton(
+                    onClick = onAskAi,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Ask AI")
+                }
+            }
         }
     }
 }
@@ -613,7 +697,9 @@ private fun ChapterNoteCard(
 private fun SubjectQaTab(
     subject: AcademicSubject,
     languageMode: StudyLanguageMode,
-    onShareText: (title: String, body: String) -> Unit
+    onShareText: (title: String, body: String) -> Unit,
+    onSpeak: (title: String, english: String, telugu: String) -> Unit,
+    onAskContextualAi: (question: String) -> Unit
 ) {
     val allShort = remember(subject) { subject.chapters.flatMap { it.shortAnswers } }
     val allLong = remember(subject) { subject.chapters.flatMap { it.longAnswers } }
@@ -633,7 +719,13 @@ private fun SubjectQaTab(
             )
         }
         items(allShort, key = { it.id }) { qa ->
-            QaCard(qa = qa, languageMode = languageMode, onShareText = onShareText)
+            QaCard(
+                qa = qa,
+                languageMode = languageMode,
+                onShareText = onShareText,
+                onSpeak = { onSpeak("5M Answer • ${subject.title}", "${qa.question}. ${qa.answerEnglish}", qa.answerTelugu) },
+                onAskAi = { onAskContextualAi(qa.question) }
+            )
         }
 
         item {
@@ -645,7 +737,13 @@ private fun SubjectQaTab(
             )
         }
         items(allLong, key = { it.id }) { qa ->
-            QaCard(qa = qa, languageMode = languageMode, onShareText = onShareText)
+            QaCard(
+                qa = qa,
+                languageMode = languageMode,
+                onShareText = onShareText,
+                onSpeak = { onSpeak("10M Essay • ${subject.title}", "${qa.question}. ${qa.answerEnglish}", qa.answerTelugu) },
+                onAskAi = { onAskContextualAi(qa.question) }
+            )
         }
 
         item {
@@ -708,7 +806,9 @@ private fun SubjectQaTab(
 private fun QaCard(
     qa: ExamQaItem,
     languageMode: StudyLanguageMode,
-    onShareText: (title: String, body: String) -> Unit
+    onShareText: (title: String, body: String) -> Unit,
+    onSpeak: () -> Unit,
+    onAskAi: () -> Unit
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -755,6 +855,29 @@ private fun QaCard(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.secondary
                 )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onSpeak,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.VolumeUp, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Listen")
+                }
+                FilledTonalButton(
+                    onClick = onAskAi,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Ask AI")
+                }
             }
         }
     }

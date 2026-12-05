@@ -337,3 +337,153 @@ test("Catalog collections enforce PUBLIC query filter and forbid client writes",
     })
   );
 });
+
+test("UserProfile Action 3: Exam Countdown & LMR Star Qs Mastery updates", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const created = new Date(Date.now() - 10000);
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set(validUserProfile(ALICE_UID, created))
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      nextExamTitle: "AU Sem 3 Regular Exams",
+      nextExamDateMillis: Date.now() + 86400000 * 14,
+      masteredQuestionIds: ["star_q_1", "star_q_2"],
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Reject negative date millis
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      nextExamDateMillis: -100,
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+});
+
+test("Solved papers & Star Qs subcollections enforce strict owner isolation & schema", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 2000);
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("solved_papers").doc("paper_1").set({
+      paperId: "paper_bcom_s1_fa_2024",
+      subjectId: "bcom_s1_fa",
+      subjectName: "Financial Accounting",
+      courseName: "B.Com General",
+      university: "Andhra University (AU)",
+      regulation: "2024",
+      semester: 1,
+      examYear: 2024,
+      sessionLabel: "Nov/Dec",
+      solutionsJson: '[{"section":"A","question":"Define Accounting","answerEnglish":"Systematic recording"}]',
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("solved_papers").doc("paper_1").update({
+      solutionsJson: '[{"section":"A","question":"Define Accounting","answerEnglish":"Updated solution"}]',
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("solved_papers").get());
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("star_questions").doc("star_1").set({
+      subjectId: "bcom_s1_fa",
+      subjectName: "Financial Accounting",
+      university: "Andhra University (AU)",
+      regulation: "2024",
+      semester: 1,
+      unitNumber: 1,
+      starRating: 5,
+      marks: 10,
+      question: "Explain Golden Rules of Accounting with journal examples.",
+      answerEnglish: "Personal, Real, and Nominal account rules.",
+      answerTelugu: "వ్యక్తిగత, వాస్తవ, నామమాత్రపు ఖాతాల నియమాలు.",
+      examTip: "Always draw a neat 5-column journal table.",
+      createdAt: now,
+    })
+  );
+
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("star_questions").get());
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("star_questions").doc("star_bad").set({
+      subjectId: "bcom_s1_fa",
+      subjectName: "Financial Accounting",
+      university: "Andhra University (AU)",
+      regulation: "2024",
+      semester: 1,
+      unitNumber: 1,
+      starRating: 7,
+      marks: 10,
+      question: "Invalid star rating test",
+      answerEnglish: "Test",
+      answerTelugu: "",
+      examTip: "",
+      createdAt: now,
+    })
+  );
+});
+
+test("Community notes allow PUBLIC regulation-scoped peer reads and strict author-only writes", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const now = new Date(Date.now() - 2000);
+
+  await assertSucceeds(
+    aliceDb.collection("community_notes").doc("cn_1").set({
+      visibility: "PUBLIC",
+      authorId: ALICE_UID,
+      authorName: "Alice AU",
+      university: "Andhra University (AU)",
+      courseId: "bcom_gen",
+      subjectId: "bcom_s1_fa",
+      subjectName: "Financial Accounting",
+      regulation: "2024",
+      semester: 1,
+      unitNumber: 2,
+      title: "Bank Reconciliation Statement Short Tricks",
+      englishContent: "Start with Cash Book balance and adjust unpresented cheques clearly.",
+      teluguContent: "క్యాష్ బుక్ బ్యాలెన్స్ తో ప్రారంభించి పాస్ బుక్ తేడాలను సరిచేయండి.",
+      examTip: "Highlight Plus and Minus columns cleanly.",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Authenticated peer Bob can read PUBLIC community notes; unauthenticated cannot
+  await assertSucceeds(
+    bobDb.collection("community_notes").where("visibility", "==", "PUBLIC").where("regulation", "==", "2024").get()
+  );
+  await assertFails(bobDb.collection("community_notes").get());
+  await assertFails(
+    unauthDb.collection("community_notes").where("visibility", "==", "PUBLIC").get()
+  );
+
+  // Bob cannot edit or delete Alice's community note
+  await assertFails(
+    bobDb.collection("community_notes").doc("cn_1").update({
+      title: "Hijacked Title",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(bobDb.collection("community_notes").doc("cn_1").delete());
+
+  // Alice can update and delete her own note
+  await assertSucceeds(
+    aliceDb.collection("community_notes").doc("cn_1").update({
+      title: "BRS Short Tricks (Updated)",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertSucceeds(aliceDb.collection("community_notes").doc("cn_1").delete());
+});
+

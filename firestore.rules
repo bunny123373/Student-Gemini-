@@ -55,6 +55,9 @@ service cloud.firestore {
              data.completedMinutesToday is int && data.completedMinutesToday >= 0 && data.completedMinutesToday <= 1440 &&
              data.streakDays is int && data.streakDays >= 0 && data.streakDays <= 3650 &&
              isValidStringList(data.completedTopicIds, 500) &&
+             (!('nextExamTitle' in data) || data.nextExamTitle == null || (data.nextExamTitle is string && data.nextExamTitle.size() <= 120)) &&
+             (!('nextExamDateMillis' in data) || data.nextExamDateMillis == null || (data.nextExamDateMillis is int && data.nextExamDateMillis >= 0)) &&
+             (!('masteredQuestionIds' in data) || data.masteredQuestionIds == null || isValidStringList(data.masteredQuestionIds, 500)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -80,6 +83,56 @@ service cloud.firestore {
              data.totalQuestions is int && data.totalQuestions >= 1 && data.totalQuestions <= 200 &&
              data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 18000 &&
              isValidTimestamp(data.completedAt);
+    }
+
+    function isValidSolvedPaper(data) {
+      return data.paperId is string && data.paperId.size() >= 1 && data.paperId.size() <= 128 &&
+             data.subjectId is string && data.subjectId.size() >= 1 && data.subjectId.size() <= 128 &&
+             data.subjectName is string && data.subjectName.size() >= 1 && data.subjectName.size() <= 160 &&
+             data.courseName is string && data.courseName.size() >= 1 && data.courseName.size() <= 120 &&
+             data.university is string && data.university.size() >= 1 && data.university.size() <= 120 &&
+             isValidRegulation(data.regulation) &&
+             data.semester is int && data.semester >= 1 && data.semester <= 6 &&
+             data.examYear is int && data.examYear >= 2018 && data.examYear <= 2035 &&
+             data.sessionLabel is string && data.sessionLabel.size() >= 1 && data.sessionLabel.size() <= 60 &&
+             data.solutionsJson is string && data.solutionsJson.size() >= 2 && data.solutionsJson.size() <= 60000 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidStarQuestion(data) {
+      return data.subjectId is string && data.subjectId.size() >= 1 && data.subjectId.size() <= 128 &&
+             data.subjectName is string && data.subjectName.size() >= 1 && data.subjectName.size() <= 160 &&
+             data.university is string && data.university.size() >= 1 && data.university.size() <= 120 &&
+             isValidRegulation(data.regulation) &&
+             data.semester is int && data.semester >= 1 && data.semester <= 6 &&
+             data.unitNumber is int && data.unitNumber >= 1 && data.unitNumber <= 5 &&
+             data.starRating is int && data.starRating >= 3 && data.starRating <= 5 &&
+             data.marks is int && data.marks in [5, 10] &&
+             data.question is string && data.question.size() >= 3 && data.question.size() <= 500 &&
+             data.answerEnglish is string && data.answerEnglish.size() >= 1 && data.answerEnglish.size() <= 12000 &&
+             data.answerTelugu is string && data.answerTelugu.size() <= 12000 &&
+             data.examTip is string && data.examTip.size() <= 1000 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidCommunityNote(data) {
+      return data.visibility is string && data.visibility == 'PUBLIC' &&
+             data.authorId is string && data.authorId == request.auth.uid && data.authorId.size() >= 1 && data.authorId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100 &&
+             data.university is string && data.university.size() >= 1 && data.university.size() <= 120 &&
+             data.courseId is string && data.courseId.size() >= 1 && data.courseId.size() <= 80 &&
+             data.subjectId is string && data.subjectId.size() >= 1 && data.subjectId.size() <= 128 &&
+             data.subjectName is string && data.subjectName.size() >= 1 && data.subjectName.size() <= 160 &&
+             isValidRegulation(data.regulation) &&
+             data.semester is int && data.semester >= 1 && data.semester <= 6 &&
+             data.unitNumber is int && data.unitNumber >= 1 && data.unitNumber <= 5 &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 200 &&
+             data.englishContent is string && data.englishContent.size() >= 10 && data.englishContent.size() <= 12000 &&
+             data.teluguContent is string && data.teluguContent.size() <= 12000 &&
+             data.examTip is string && data.examTip.size() <= 1000 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
     }
 
     function isValidBookmark(data) {
@@ -127,7 +180,9 @@ service cloud.firestore {
                          'userId', 'displayName', 'email', 'photoUrl',
                          'selectedUniversity', 'selectedCourseId', 'selectedRegulation',
                          'selectedSemester', 'dailyGoalMinutes', 'completedMinutesToday',
-                         'streakDays', 'completedTopicIds', 'createdAt', 'updatedAt'
+                         'streakDays', 'completedTopicIds', 'nextExamTitle',
+                         'nextExamDateMillis', 'masteredQuestionIds',
+                         'createdAt', 'updatedAt'
                        ]) &&
                        isValidUserProfile(incoming());
 
@@ -147,6 +202,10 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'dailyGoalMinutes', 'completedMinutesToday', 'streakDays',
                            'completedTopicIds', 'updatedAt'
+                         ]) ||
+                         // Action 3: Update Exam Countdown & LMR Star Qs mastery checklist
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'nextExamTitle', 'nextExamDateMillis', 'masteredQuestionIds', 'updatedAt'
                          ])
                        );
 
@@ -193,6 +252,58 @@ service cloud.firestore {
 
         allow update: if false;
         allow delete: if isOwner(userId) && isValidId(attemptId);
+      }
+
+      // Cloud-saved AI-solved previous semester question papers
+      match /solved_papers/{solvedPaperId} {
+        allow get: if isOwner(userId) && isValidId(solvedPaperId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(solvedPaperId) &&
+                         incoming().keys().hasAll([
+                           'paperId', 'subjectId', 'subjectName', 'courseName',
+                           'university', 'regulation', 'semester', 'examYear',
+                           'sessionLabel', 'solutionsJson', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'paperId', 'subjectId', 'subjectName', 'courseName',
+                           'university', 'regulation', 'semester', 'examYear',
+                           'sessionLabel', 'solutionsJson', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidSolvedPaper(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(solvedPaperId) &&
+                         isValidSolvedPaper(incoming()) &&
+                         incoming().paperId == existing().paperId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['solutionsJson', 'updatedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(solvedPaperId);
+      }
+
+      // Cloud-saved live AI-generated Star Qs (Last Minute Revision)
+      match /star_questions/{starQId} {
+        allow get: if isOwner(userId) && isValidId(starQId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(starQId) &&
+                         incoming().keys().hasAll([
+                           'subjectId', 'subjectName', 'university', 'regulation',
+                           'semester', 'unitNumber', 'starRating', 'marks',
+                           'question', 'answerEnglish', 'answerTelugu', 'examTip', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'subjectId', 'subjectName', 'university', 'regulation',
+                           'semester', 'unitNumber', 'starRating', 'marks',
+                           'question', 'answerEnglish', 'answerTelugu', 'examTip', 'createdAt'
+                         ]) &&
+                         isValidStarQuestion(incoming());
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(starQId);
       }
     }
 
@@ -254,7 +365,44 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(noteId) && existing().userId == request.auth.uid;
     }
 
-    // --- 4. Published Academic Catalog Collections (Query-Enforced PUBLIC Read, Immutable from Client) ---
+    // --- 4. Student-Contributed Peer Community Notes (PUBLIC Read Query-Enforced, Author-Owned Write) ---
+
+    match /community_notes/{noteId} {
+      allow get: if isSignedIn() && isValidId(noteId) && existing().visibility == 'PUBLIC';
+      allow list: if isSignedIn() && existing().visibility == 'PUBLIC';
+
+      allow create: if isSignedIn() &&
+                       isValidId(noteId) &&
+                       incoming().keys().hasAll([
+                         'visibility', 'authorId', 'authorName', 'university', 'courseId',
+                         'subjectId', 'subjectName', 'regulation', 'semester', 'unitNumber',
+                         'title', 'englishContent', 'teluguContent', 'examTip',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'visibility', 'authorId', 'authorName', 'university', 'courseId',
+                         'subjectId', 'subjectName', 'regulation', 'semester', 'unitNumber',
+                         'title', 'englishContent', 'teluguContent', 'examTip',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidCommunityNote(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(noteId) &&
+                       existing().authorId == request.auth.uid &&
+                       isValidCommunityNote(incoming()) &&
+                       incoming().authorId == existing().authorId &&
+                       incoming().visibility == 'PUBLIC' &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'title', 'unitNumber', 'englishContent', 'teluguContent',
+                         'examTip', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() && isValidId(noteId) && existing().authorId == request.auth.uid;
+    }
+
+    // --- 5. Published Academic Catalog Collections (Query-Enforced PUBLIC Read, Immutable from Client) ---
 
     match /courses/{courseId} {
       allow get: if isSignedIn() && isValidId(courseId) && existing().visibility == 'PUBLIC';

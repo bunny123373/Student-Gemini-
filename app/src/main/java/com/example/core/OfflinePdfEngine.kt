@@ -98,6 +98,43 @@ class OfflinePdfEngine(private val context: Context) {
         target
     }
 
+    suspend fun generateOrGetSolvedPaperPdf(
+        paper: QuestionPaperDoc,
+        solutions: List<com.example.data.firebase.SolvedPaperQa>,
+        universityName: String,
+        universityShort: String
+    ): File = withContext(Dispatchers.IO) {
+        val safeName = "solved_${sanitize(universityShort)}_${sanitize(paper.id)}.pdf"
+        val target = File(pdfDir, safeName)
+        val lines = mutableListOf<PdfLine>()
+        lines += PdfLine(universityName.uppercase(), PdfStyle.HEADER)
+        lines += PdfLine(
+            "AI-SOLVED QUESTION PAPER — ${paper.courseName} (Sem ${paper.semester}, ${paper.sessionLabel} ${paper.examYear})",
+            PdfStyle.SUBHEADER
+        )
+        lines += PdfLine(
+            "Subject: ${paper.subjectName}  |  Code: ${paper.paperCode}  |  Regulation: R${paper.regulation}",
+            PdfStyle.META
+        )
+        lines += PdfLine("DIVIDER", PdfStyle.DIVIDER)
+
+        solutions.forEachIndexed { idx, qa ->
+            lines += PdfLine("Q${idx + 1} [Section ${qa.section} • ${qa.marks} Marks]: ${qa.question}", PdfStyle.SECTION)
+            lines += PdfLine(qa.answerEnglish, PdfStyle.BODY)
+            if (qa.answerTelugu.isNotBlank()) {
+                lines += PdfLine("Telugu Summary: ${qa.answerTelugu}", PdfStyle.META)
+            }
+            lines += PdfLine("DIVIDER", PdfStyle.DIVIDER)
+        }
+
+        lines += PdfLine(
+            "Generated live by AU Degree Study Hub (SIA Exam Ready Mode) • Regulation R${paper.regulation}",
+            PdfStyle.FOOTER
+        )
+        renderLinesToPdf(lines, target)
+        target
+    }
+
     suspend fun generateOrGetSyllabusPdf(
         subject: AcademicSubject,
         courseName: String,

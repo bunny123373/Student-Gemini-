@@ -4,19 +4,26 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.OfflinePdfEngine
 import com.example.data.catalog.AuAcademicCatalog
+import com.example.data.firebase.AiTutorService
 import com.example.data.firebase.FirestoreStudyRepository
+import com.example.data.firebase.GeneratedStarQuestion
+import com.example.data.firebase.SolvedPaperQa
 import com.example.domain.model.AcademicSubject
 import com.example.domain.model.BookmarkDoc
+import com.example.domain.model.CommunityNoteDoc
 import com.example.domain.model.GlobalSearchResult
 import com.example.domain.model.MockAttemptDoc
 import com.example.domain.model.OfflinePdfItem
 import com.example.domain.model.QuestionPaperDoc
 import com.example.domain.model.RecentViewDoc
+import com.example.domain.model.SolvedPaperDoc
+import com.example.domain.model.StarQuestionDoc
 import com.example.domain.model.StudyLanguageMode
 import com.example.domain.model.StudentNoteDoc
 import com.example.domain.model.UserProfileDoc
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -25,6 +32,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -119,6 +128,39 @@ class StudyHubViewModel(
             val fsError = unwrapFirestoreError(error)
             if (fsError == null && error is CancellationException) throw error
             emit(StreamUiState.Error((fsError ?: error).message ?: "Failed to load mock history"))
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), StreamUiState.Loading)
+
+    val solvedPapersState: StateFlow<StreamUiState<List<SolvedPaperDoc>>> = repository.observeSolvedPapers()
+        .map<List<SolvedPaperDoc>, StreamUiState<List<SolvedPaperDoc>>> { StreamUiState.Success(it) }
+        .catch { error ->
+            val fsError = unwrapFirestoreError(error)
+            if (fsError == null && error is CancellationException) throw error
+            emit(StreamUiState.Error((fsError ?: error).message ?: "Failed to load solved papers"))
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), StreamUiState.Loading)
+
+    val starQuestionsState: StateFlow<StreamUiState<List<StarQuestionDoc>>> = repository.observeStarQuestions()
+        .map<List<StarQuestionDoc>, StreamUiState<List<StarQuestionDoc>>> { StreamUiState.Success(it) }
+        .catch { error ->
+            val fsError = unwrapFirestoreError(error)
+            if (fsError == null && error is CancellationException) throw error
+            emit(StreamUiState.Error((fsError ?: error).message ?: "Failed to load Star Qs"))
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), StreamUiState.Loading)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val communityNotesState: StateFlow<StreamUiState<List<CommunityNoteDoc>>> = profileState
+        .map { state -> (state as? StreamUiState.Success)?.data?.selectedRegulation ?: "2024" }
+        .distinctUntilChanged()
+        .flatMapLatest { reg ->
+            repository.observeCommunityNotes(reg)
+                .map<List<CommunityNoteDoc>, StreamUiState<List<CommunityNoteDoc>>> { StreamUiState.Success(it) }
+                .catch { error ->
+                    val fsError = unwrapFirestoreError(error)
+                    if (fsError == null && error is CancellationException) throw error
+                    emit(StreamUiState.Error((fsError ?: error).message ?: "Failed to load peer notes"))
+                }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), StreamUiState.Loading)
 
@@ -474,5 +516,176 @@ class StudyHubViewModel(
             semesterFilter = _searchSemesterFilter.value,
             examYearFilter = _searchYearFilter.value
         )
+    }
+
+    // --- SIA Exam Ready Actions: Countdown, LMR Mastery, Live Star Qs, Solved Papers & Peer Notes ---
+
+    fun updateExamCountdown(examTitle: String, examDateMillis: Long) {
+        val p = currentProfile()
+        val cleanTitle = examTitle.trim().take(120).ifBlank { "Semester Exams" }
+        viewModelScope.launch {
+            repository.ensureUserProfile()
+            val res = repository.updateExamCountdownAndMastery(
+                nextExamTitle = cleanTitle,
+                nextExamDateMillis = examDateMillis.coerceAtLeast(0L),
+                masteredQuestionIds = p.masteredQuestionIds
+            )
+            res.onSuccess {
+                _snackbarMessage.tryEmit("Exam countdown updated: $cleanTitle")
+            }.onFailure { err ->
+                _snackbarMessage.tryEmit(err.localizedMessage ?: "Could not save exam countdown")
+            }
+        }
+    }
+
+    fun toggleStarQuestionMastered(questionId: String) {
+        val p = currentProfile()
+        val updated = if (questionId in p.masteredQuestionIds) {
+            p.masteredQuestionIds - questionId
+        } else {
+            p.masteredQuestionIds + questionId
+        }
+        viewModelScope.launch {
+            repository.ensureUserProfile()
+            val res = repository.updateExamCountdownAndMastery(
+                nextExamTitle = p.nextExamTitle,
+                nextExamDateMillis = p.nextExamDateMillis,
+                masteredQuestionIds = updated
+            )
+            res.onSuccess {
+                if (questionId in updated) {
+                    _snackbarMessage.tryEmit("Marked mastered in LMR checklist")
+                }
+            }
+        }
+    }
+
+    fun saveGeneratedStarQuestions(subject: AcademicSubject, items: List<GeneratedStarQuestion>) {
+        val p = currentProfile()
+        viewModelScope.launch {
+            var savedCount = 0
+            items.forEach { q ->
+                val res = repository.saveStarQuestion(
+                    subjectId = subject.id,
+                    subjectName = subject.title,
+                    university = p.selectedUniversity,
+                    regulation = subject.regulation,
+                    semester = subject.semester,
+                    unitNumber = q.unitNumber,
+                    starRating = q.starRating,
+                    marks = q.marks,
+                    question = q.question,
+                    answerEnglish = q.answerEnglish,
+                    answerTelugu = q.answerTelugu,
+                    examTip = q.examTip
+                )
+                if (res.isSuccess) savedCount++
+            }
+            if (savedCount > 0) {
+                _snackbarMessage.tryEmit("Saved $savedCount live AI Star Qs to your LMR bank")
+            }
+        }
+    }
+
+    fun deleteStarQuestion(docId: String) {
+        viewModelScope.launch {
+            repository.deleteStarQuestion(docId).onSuccess {
+                _snackbarMessage.tryEmit("Removed Star Q from LMR bank")
+            }
+        }
+    }
+
+    fun saveSolvedPaper(paper: QuestionPaperDoc, solutions: List<SolvedPaperQa>) {
+        val p = currentProfile()
+        val json = AiTutorService.serializeSolvedPaper(solutions)
+        viewModelScope.launch {
+            val res = repository.saveSolvedPaper(
+                paperId = paper.id,
+                subjectId = paper.subjectId,
+                subjectName = paper.subjectName,
+                courseName = paper.courseName,
+                university = p.selectedUniversity,
+                regulation = paper.regulation,
+                semester = paper.semester,
+                examYear = paper.examYear,
+                sessionLabel = paper.sessionLabel,
+                solutionsJson = json
+            )
+            res.onSuccess {
+                _snackbarMessage.tryEmit("Saved AI-solved paper (${solutions.size} answers) to cloud")
+            }.onFailure { err ->
+                _snackbarMessage.tryEmit(err.localizedMessage ?: "Failed to save solved paper")
+            }
+        }
+    }
+
+    fun openOrDownloadSolvedPaperPdf(
+        paper: QuestionPaperDoc,
+        solutions: List<SolvedPaperQa>,
+        openImmediately: Boolean
+    ) {
+        val uni = AuAcademicCatalog.getUniversityByName(currentProfile().selectedUniversity)
+        viewModelScope.launch {
+            _isGeneratingPdf.value = true
+            try {
+                val file = pdfEngine.generateOrGetSolvedPaperPdf(paper, solutions, uni.name, uni.shortName)
+                refreshOfflinePdfs()
+                if (openImmediately) {
+                    _activePdf.value = ActivePdfState(
+                        title = "${paper.subjectName} — AI-Solved Paper (${paper.examYear})",
+                        subtitle = "${uni.shortName} • ${paper.courseName} • Sem ${paper.semester} • R${paper.regulation}",
+                        file = file
+                    )
+                } else {
+                    _snackbarMessage.tryEmit("Solved Paper PDF saved offline (${file.length() / 1024} KB)")
+                }
+            } catch (e: Exception) {
+                _snackbarMessage.tryEmit(e.localizedMessage ?: "Solved PDF export failed")
+            } finally {
+                _isGeneratingPdf.value = false
+            }
+        }
+    }
+
+    fun publishCommunityNote(
+        subject: AcademicSubject,
+        unitNumber: Int,
+        title: String,
+        englishContent: String,
+        teluguContent: String,
+        examTip: String
+    ) {
+        val p = currentProfile()
+        viewModelScope.launch {
+            val res = repository.publishCommunityNote(
+                authorName = p.displayName.ifBlank { "AU Student" },
+                university = p.selectedUniversity,
+                courseId = subject.courseId,
+                subjectId = subject.id,
+                subjectName = subject.title,
+                regulation = subject.regulation,
+                semester = subject.semester,
+                unitNumber = unitNumber,
+                title = title,
+                englishContent = englishContent,
+                teluguContent = teluguContent,
+                examTip = examTip
+            )
+            res.onSuccess {
+                _snackbarMessage.tryEmit("Published peer note to R${subject.regulation} community")
+            }.onFailure { err ->
+                _snackbarMessage.tryEmit(err.localizedMessage ?: "Could not publish note")
+            }
+        }
+    }
+
+    fun deleteCommunityNote(docId: String) {
+        viewModelScope.launch {
+            repository.deleteCommunityNote(docId).onSuccess {
+                _snackbarMessage.tryEmit("Deleted your peer note")
+            }.onFailure { err ->
+                _snackbarMessage.tryEmit(err.localizedMessage ?: "Could not delete peer note")
+            }
+        }
     }
 }

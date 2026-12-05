@@ -163,6 +163,68 @@ data class UserProfileDoc(
     val completedMinutesToday: Int = 0,
     val streakDays: Int = 1,
     val completedTopicIds: List<String> = emptyList(),
+    val nextExamTitle: String? = null,
+    val nextExamDateMillis: Long? = null,
+    val masteredQuestionIds: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SolvedPaperDoc(
+    @DocumentId val docId: String = "",
+    val paperId: String = "",
+    val subjectId: String = "",
+    val subjectName: String = "",
+    val courseName: String = "",
+    val university: String = "Andhra University (AU)",
+    val regulation: String = "2024",
+    val semester: Int = 1,
+    val examYear: Int = 2024,
+    val sessionLabel: String = "",
+    val solutionsJson: String = "[]",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class StarQuestionDoc(
+    @DocumentId val docId: String = "",
+    val subjectId: String = "",
+    val subjectName: String = "",
+    val university: String = "Andhra University (AU)",
+    val regulation: String = "2024",
+    val semester: Int = 1,
+    val unitNumber: Int = 1,
+    val starRating: Int = 5,
+    val marks: Int = 10,
+    val question: String = "",
+    val answerEnglish: String = "",
+    val answerTelugu: String = "",
+    val examTip: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CommunityNoteDoc(
+    @DocumentId val docId: String = "",
+    val visibility: String = "PUBLIC",
+    val authorId: String = "",
+    val authorName: String = "Student",
+    val university: String = "Andhra University (AU)",
+    val courseId: String = "bcom_gen",
+    val subjectId: String = "",
+    val subjectName: String = "",
+    val regulation: String = "2024",
+    val semester: Int = 1,
+    val unitNumber: Int = 1,
+    val title: String = "",
+    val englishContent: String = "",
+    val teluguContent: String = "",
+    val examTip: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

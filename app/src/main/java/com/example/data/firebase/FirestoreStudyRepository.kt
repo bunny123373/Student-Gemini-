@@ -5,9 +5,12 @@ import com.example.R
 import com.example.core.OperationType
 import com.example.core.handleFirestoreError
 import com.example.domain.model.BookmarkDoc
+import com.example.domain.model.CommunityNoteDoc
 import com.example.domain.model.MockAttemptDoc
 import com.example.domain.model.RecentViewDoc
 import com.example.domain.model.RegulationYear
+import com.example.domain.model.SolvedPaperDoc
+import com.example.domain.model.StarQuestionDoc
 import com.example.domain.model.StudentNoteDoc
 import com.example.domain.model.UserProfileDoc
 import com.google.firebase.Firebase
@@ -447,6 +450,317 @@ class FirestoreStudyRepository(private val db: FirebaseFirestore) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // --- 6. Exam Countdown & LMR Mastery (users/{uid} Action 3) ---
+
+    suspend fun updateExamCountdownAndMastery(
+        nextExamTitle: String?,
+        nextExamDateMillis: Long?,
+        masteredQuestionIds: List<String>
+    ): Result<Unit> {
+        var docPath = "users/unauthenticated"
+        return try {
+            val uid = requireUserId()
+            docPath = "users/$uid"
+            val updates = mutableMapOf<String, Any?>(
+                "masteredQuestionIds" to masteredQuestionIds.distinct().take(500),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (nextExamTitle != null) {
+                updates["nextExamTitle"] = nextExamTitle.trim().take(120)
+            }
+            if (nextExamDateMillis != null && nextExamDateMillis >= 0L) {
+                updates["nextExamDateMillis"] = nextExamDateMillis
+            }
+            db.collection("users").document(uid).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // --- 7. Cloud-Saved AI-Solved Previous Question Papers (users/{uid}/solved_papers) ---
+
+    fun observeSolvedPapers(): Flow<List<SolvedPaperDoc>> = flow {
+        val uid = requireUserId()
+        val path = "users/$uid/solved_papers"
+        emitAll(
+            db.collection("users").document(uid).collection("solved_papers")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(SolvedPaperDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.updatedAt?.seconds ?: 0L }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val ex = firestoreError ?: (error as? Exception)
+                    if (ex != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(ex, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    suspend fun saveSolvedPaper(
+        paperId: String,
+        subjectId: String,
+        subjectName: String,
+        courseName: String,
+        university: String,
+        regulation: String,
+        semester: Int,
+        examYear: Int,
+        sessionLabel: String,
+        solutionsJson: String
+    ): Result<Unit> {
+        var docPath = "users/unauthenticated/solved_papers"
+        return try {
+            val uid = requireUserId()
+            val safeId = sanitizeDocId(paperId)
+            val docRef = db.collection("users").document(uid).collection("solved_papers").document(safeId)
+            docPath = docRef.path
+            val existingSnap = docRef.get().await()
+            val cleanJson = solutionsJson.take(60000).ifBlank { "[]" }
+            if (existingSnap.exists()) {
+                docRef.update(
+                    mapOf(
+                        "solutionsJson" to cleanJson,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                val payload = mapOf(
+                    "paperId" to paperId.take(128).ifBlank { safeId },
+                    "subjectId" to subjectId.take(128).ifBlank { "subject" },
+                    "subjectName" to subjectName.take(160).ifBlank { "Degree Subject" },
+                    "courseName" to courseName.take(120).ifBlank { "Degree Course" },
+                    "university" to university.take(120).ifBlank { "Andhra University (AU)" },
+                    "regulation" to RegulationYear.fromCode(regulation).code,
+                    "semester" to semester.coerceIn(1, 6),
+                    "examYear" to examYear.coerceIn(2018, 2035),
+                    "sessionLabel" to sessionLabel.take(60).ifBlank { "Regular" },
+                    "solutionsJson" to cleanJson,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                docRef.set(payload).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteSolvedPaper(docId: String): Result<Unit> {
+        var docPath = "users/unauthenticated/solved_papers/$docId"
+        return try {
+            val uid = requireUserId()
+            require(docId.isNotBlank())
+            docPath = "users/$uid/solved_papers/$docId"
+            db.collection("users").document(uid).collection("solved_papers").document(docId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // --- 8. Cloud-Saved Live AI Star Qs (users/{uid}/star_questions) ---
+
+    fun observeStarQuestions(): Flow<List<StarQuestionDoc>> = flow {
+        val uid = requireUserId()
+        val path = "users/$uid/star_questions"
+        emitAll(
+            db.collection("users").document(uid).collection("star_questions")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(StarQuestionDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedWith(
+                            compareByDescending<StarQuestionDoc> { it.starRating }
+                                .thenByDescending { it.createdAt?.seconds ?: 0L }
+                        )
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val ex = firestoreError ?: (error as? Exception)
+                    if (ex != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(ex, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    suspend fun saveStarQuestion(
+        subjectId: String,
+        subjectName: String,
+        university: String,
+        regulation: String,
+        semester: Int,
+        unitNumber: Int,
+        starRating: Int,
+        marks: Int,
+        question: String,
+        answerEnglish: String,
+        answerTelugu: String,
+        examTip: String
+    ): Result<Unit> {
+        var docPath = "users/unauthenticated/star_questions"
+        return try {
+            val uid = requireUserId()
+            val docRef = db.collection("users").document(uid).collection("star_questions").document()
+            docPath = docRef.path
+            val payload = mapOf(
+                "subjectId" to subjectId.take(128).ifBlank { "subject" },
+                "subjectName" to subjectName.take(160).ifBlank { "Degree Subject" },
+                "university" to university.take(120).ifBlank { "Andhra University (AU)" },
+                "regulation" to RegulationYear.fromCode(regulation).code,
+                "semester" to semester.coerceIn(1, 6),
+                "unitNumber" to unitNumber.coerceIn(1, 5),
+                "starRating" to starRating.coerceIn(3, 5),
+                "marks" to if (marks <= 6) 5 else 10,
+                "question" to question.trim().take(500).let { if (it.length < 3) "Important Exam Question" else it },
+                "answerEnglish" to answerEnglish.trim().take(12000).ifBlank { "Structured exam explanation." },
+                "answerTelugu" to answerTelugu.trim().take(12000),
+                "examTip" to examTip.trim().take(1000),
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            docRef.set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteStarQuestion(docId: String): Result<Unit> {
+        var docPath = "users/unauthenticated/star_questions/$docId"
+        return try {
+            val uid = requireUserId()
+            require(docId.isNotBlank())
+            docPath = "users/$uid/star_questions/$docId"
+            db.collection("users").document(uid).collection("star_questions").document(docId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // --- 9. Student-Contributed Peer Community Notes (/community_notes, Query-Scoped PUBLIC + Regulation) ---
+
+    fun observeCommunityNotes(regulation: String): Flow<List<CommunityNoteDoc>> = flow {
+        val uid = requireUserId()
+        val cleanReg = RegulationYear.fromCode(regulation).code
+        val path = "community_notes"
+        emitAll(
+            db.collection(path)
+                .whereEqualTo("visibility", "PUBLIC")
+                .whereEqualTo("regulation", cleanReg)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(CommunityNoteDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.updatedAt?.seconds ?: 0L }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val ex = firestoreError ?: (error as? Exception)
+                    if (ex != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(ex, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    suspend fun publishCommunityNote(
+        authorName: String,
+        university: String,
+        courseId: String,
+        subjectId: String,
+        subjectName: String,
+        regulation: String,
+        semester: Int,
+        unitNumber: Int,
+        title: String,
+        englishContent: String,
+        teluguContent: String,
+        examTip: String
+    ): Result<Unit> {
+        var docPath = "community_notes"
+        return try {
+            val uid = requireUserId()
+            val cleanTitle = title.trim().take(200)
+            val cleanEn = englishContent.trim().take(12000)
+            require(cleanTitle.length >= 2) { "Title must be at least 2 characters." }
+            require(cleanEn.length >= 10) { "Please write at least 10 characters of real study notes." }
+
+            val docRef = db.collection("community_notes").document()
+            docPath = docRef.path
+            val payload = mapOf(
+                "visibility" to "PUBLIC",
+                "authorId" to uid,
+                "authorName" to authorName.trim().take(100).ifBlank { "AU Student" },
+                "university" to university.trim().take(120).ifBlank { "Andhra University (AU)" },
+                "courseId" to courseId.trim().take(80).ifBlank { "bcom_gen" },
+                "subjectId" to subjectId.trim().take(128).ifBlank { "general" },
+                "subjectName" to subjectName.trim().take(160).ifBlank { "Degree Subject" },
+                "regulation" to RegulationYear.fromCode(regulation).code,
+                "semester" to semester.coerceIn(1, 6),
+                "unitNumber" to unitNumber.coerceIn(1, 5),
+                "title" to cleanTitle,
+                "englishContent" to cleanEn,
+                "teluguContent" to teluguContent.trim().take(12000),
+                "examTip" to examTip.trim().take(1000),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            docRef.set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCommunityNote(noteDocId: String): Result<Unit> {
+        val docPath = "community_notes/$noteDocId"
+        return try {
+            requireUserId()
+            require(noteDocId.isNotBlank())
+            db.collection("community_notes").document(noteDocId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
             Result.failure(e)
         }
     }

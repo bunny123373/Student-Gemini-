@@ -2,7 +2,7 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Authenticated student academic profile, university/course/regulation preferences, study progress, and daily goal tracking.",
+      "description": "Authenticated student academic profile, university/course/regulation preferences, study progress, daily goals, exam countdown, and LMR Star Qs mastery.",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Authenticated Firebase UID matching document ID" },
@@ -17,6 +17,9 @@
         "completedMinutesToday": { "type": "integer", "description": "Minutes studied today" },
         "streakDays": { "type": "integer", "description": "Consecutive active study days" },
         "completedTopicIds": { "type": "array", "description": "Bounded list of completed topic IDs" },
+        "nextExamTitle": { "type": "string", "description": "Optional upcoming semester exam label for countdown" },
+        "nextExamDateMillis": { "type": "integer", "description": "Optional upcoming exam epoch timestamp in milliseconds" },
+        "masteredQuestionIds": { "type": "array", "description": "Optional bounded list of mastered Star Qs IDs" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()" }
       },
@@ -54,6 +57,71 @@
         "completedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()" }
       },
       "required": ["mockTestId", "testTitle", "subjectId", "subjectName", "regulation", "semester", "score", "totalQuestions", "durationSeconds", "completedAt"]
+    },
+    "SolvedPaper": {
+      "title": "SolvedPaper",
+      "description": "Cloud-saved live AI bilingual solutions for a previous semester question paper under a student's profile.",
+      "type": "object",
+      "properties": {
+        "paperId": { "type": "string" },
+        "subjectId": { "type": "string" },
+        "subjectName": { "type": "string" },
+        "courseName": { "type": "string" },
+        "university": { "type": "string" },
+        "regulation": { "type": "string", "enum": ["2023", "2024", "2025", "2026"] },
+        "semester": { "type": "integer" },
+        "examYear": { "type": "integer" },
+        "sessionLabel": { "type": "string" },
+        "solutionsJson": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["paperId", "subjectId", "subjectName", "courseName", "university", "regulation", "semester", "examYear", "sessionLabel", "solutionsJson", "createdAt", "updatedAt"]
+    },
+    "StarQuestion": {
+      "title": "StarQuestion",
+      "description": "Live AI-generated Star Q (3-5 star Last Minute Revision question & bilingual answer) saved under a student's profile.",
+      "type": "object",
+      "properties": {
+        "subjectId": { "type": "string" },
+        "subjectName": { "type": "string" },
+        "university": { "type": "string" },
+        "regulation": { "type": "string", "enum": ["2023", "2024", "2025", "2026"] },
+        "semester": { "type": "integer" },
+        "unitNumber": { "type": "integer" },
+        "starRating": { "type": "integer" },
+        "marks": { "type": "integer", "enum": [5, 10] },
+        "question": { "type": "string" },
+        "answerEnglish": { "type": "string" },
+        "answerTelugu": { "type": "string" },
+        "examTip": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["subjectId", "subjectName", "university", "regulation", "semester", "unitNumber", "starRating", "marks", "question", "answerEnglish", "answerTelugu", "examTip", "createdAt"]
+    },
+    "CommunityNote": {
+      "title": "CommunityNote",
+      "description": "Real student-contributed bilingual study note published for peers under a specific regulation and subject.",
+      "type": "object",
+      "properties": {
+        "visibility": { "type": "string", "enum": ["PUBLIC"] },
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "university": { "type": "string" },
+        "courseId": { "type": "string" },
+        "subjectId": { "type": "string" },
+        "subjectName": { "type": "string" },
+        "regulation": { "type": "string", "enum": ["2023", "2024", "2025", "2026"] },
+        "semester": { "type": "integer" },
+        "unitNumber": { "type": "integer" },
+        "title": { "type": "string" },
+        "englishContent": { "type": "string" },
+        "teluguContent": { "type": "string" },
+        "examTip": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["visibility", "authorId", "authorName", "university", "courseId", "subjectId", "subjectName", "regulation", "semester", "unitNumber", "title", "englishContent", "teluguContent", "examTip", "createdAt", "updatedAt"]
     },
     "Bookmark": {
       "title": "Bookmark",
@@ -107,7 +175,7 @@
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Authenticated student academic profile and daily study progress."
+      "description": "Authenticated student academic profile, daily study progress, exam countdown, and LMR mastery."
     },
     "/users/{userId}/recent_views/{viewId}": {
       "schema": { "$ref": "#/entities/RecentView" },
@@ -116,6 +184,18 @@
     "/users/{userId}/mock_attempts/{attemptId}": {
       "schema": { "$ref": "#/entities/MockAttempt" },
       "description": "Immutable mock exam score history per student."
+    },
+    "/users/{userId}/solved_papers/{solvedPaperId}": {
+      "schema": { "$ref": "#/entities/SolvedPaper" },
+      "description": "Cloud-saved AI-solved previous semester question papers per student."
+    },
+    "/users/{userId}/star_questions/{starQId}": {
+      "schema": { "$ref": "#/entities/StarQuestion" },
+      "description": "Cloud-saved live AI-generated Star Qs (LMR) per student."
+    },
+    "/community_notes/{noteId}": {
+      "schema": { "$ref": "#/entities/CommunityNote" },
+      "description": "Real student-contributed bilingual notes shared publicly within isolated syllabus regulations."
     },
     "/bookmarks/{bookmarkId}": {
       "schema": { "$ref": "#/entities/Bookmark" },
