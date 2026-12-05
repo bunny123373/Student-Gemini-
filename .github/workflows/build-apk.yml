@@ -22,50 +22,126 @@ jobs:
           distribution: temurin
           java-version: '21'
 
+      - name: Accept Android SDK licenses and ensure required SDK packages
+        run: |
+          SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDKMANAGER=""
+          if [ -x "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+          elif [ -x "$SDK_DIR/tools/bin/sdkmanager" ]; then
+            SDKMANAGER="$SDK_DIR/tools/bin/sdkmanager"
+          fi
+          if [ -n "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+            "$SDKMANAGER" "platforms;android-36" "platforms;android-36.1" "build-tools;36.0.0" >/dev/null 2>&1 || true
+          fi
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Prepare debug keystore and optional config
+      - name: Prepare debug keystore and Firebase/env config
         env:
-          XKIRO_API_KEY: ${{ secrets.XKIRO_API_KEY }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
+          # 1. Decode debug.keystore safely, falling back to generating one if needed
           if [ -f debug.keystore.base64 ]; then
-            base64 --decode debug.keystore.base64 > debug.keystore
-          else
+            if ! tr -d '\r\n ' < debug.keystore.base64 | base64 --decode > debug.keystore || [ ! -s debug.keystore ]; then
+              rm -f debug.keystore
+            fi
+          fi
+          if [ ! -s debug.keystore ]; then
             keytool -genkey -v -keystore debug.keystore \
               -storepass android -alias androiddebugkey -keypass android \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
-          if [ ! -f .env ] && [ -f .env.example ]; then
-            cp .env.example .env
+
+          # 2. Ensure .env exists for Secrets Gradle Plugin
+          if [ ! -f .env ]; then
+            if [ -f .env.example ]; then
+              cp .env.example .env
+            else
+              touch .env
+            fi
           fi
-          if [ -n "$XKIRO_API_KEY" ]; then
-            printf '\nXKIRO_API_KEY=%s\n' "$XKIRO_API_KEY" >> .env
+
+          # 3. Ensure app/google-services.json exists so R.string.default_web_client_id is generated
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            if printf '%s' "$GOOGLE_SERVICES_JSON" | grep -q '"project_info"'; then
+              printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            else
+              printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '\r\n ' | base64 --decode > app/google-services.json
+            fi
+          elif [ ! -s app/google-services.json ]; then
+            echo "::warning::app/google-services.json not found in repo; generating CI placeholder so APK compiles. Add GOOGLE_SERVICES_JSON secret for live Firebase Auth/Firestore."
+            cat <<'EOF' > app/google-services.json
+          {
+            "project_info": {
+              "project_number": "100000000000",
+              "project_id": "au-degree-study-hub-ci",
+              "storage_bucket": "au-degree-study-hub-ci.appspot.com"
+            },
+            "client": [
+              {
+                "client_info": {
+                  "mobilesdk_app_id": "1:100000000000:android:0000000000000000000000",
+                  "android_client_info": {
+                    "package_name": "com.aistudio.balutools.kvnxqp"
+                  }
+                },
+                "oauth_client": [
+                  {
+                    "client_id": "100000000000-ciplaceholderclientid.apps.googleusercontent.com",
+                    "client_type": 3
+                  }
+                ],
+                "api_key": [
+                  {
+                    "current_key": "ci-placeholder-api-key"
+                  }
+                ],
+                "services": {
+                  "appinvite_service": {
+                    "other_platform_oauth_client": [
+                      {
+                        "client_id": "100000000000-ciplaceholderclientid.apps.googleusercontent.com",
+                        "client_type": 3
+                      }
+                    ]
+                  }
+                }
+              }
+            ],
+            "configuration_version": "1"
+          }
+          EOF
           fi
 
       - name: Build Debug APK
         run: |
+          sed -i 's/\r$//' gradlew
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
-          cp app/build/outputs/apk/debug/app-debug.apk BaluTools-debug.apk
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace \
+            -Dorg.gradle.jvmargs="-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+          cp app/build/outputs/apk/debug/app-debug.apk AU-Degree-Study-Hub-debug.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: balu-tools-debug-apk
-          path: BaluTools-debug.apk
+          name: au-degree-study-hub-debug-apk
+          path: AU-Degree-Study-Hub-debug.apk
           if-no-files-found: error
 
       - name: Publish Direct APK to GitHub Releases
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if gh release view latest-apk >/dev/null 2>&1; then
-            gh release upload latest-apk BaluTools-debug.apk --clobber
+            gh release upload latest-apk AU-Degree-Study-Hub-debug.apk --clobber
           else
-            gh release create latest-apk BaluTools-debug.apk \
+            gh release create latest-apk AU-Degree-Study-Hub-debug.apk \
               --target "${{ github.sha }}" \
-              --title "Latest Balu Tools APK" \
+              --title "Latest AU Degree Study Hub APK" \
               --notes "Direct Android APK download built automatically by GitHub Actions."
           fi
