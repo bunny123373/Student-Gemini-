@@ -69,6 +69,7 @@ jobs:
             gh release upload latest-apk BaluTools-debug.apk --clobber
           else
             gh release create latest-apk BaluTools-debug.apk \
+              --target "${{ github.sha }}" \
               --title "Latest Balu Tools APK" \
               --notes "Direct Android APK download built automatically by GitHub Actions."
           fi
