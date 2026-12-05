@@ -9,9 +9,16 @@
 
     <string name="auth_welcome_title">AU Degree Study Hub</string>
     <string name="auth_welcome_subtitle">Semester notes in English &amp; Telugu, regulation-isolated syllabus, previous question paper PDFs, timed mock tests, and AI study support.</string>
-    <string name="auth_continue_google">Continue with Google</string>
-    <string name="auth_signing_in">Signing in…</string>
-    <string name="auth_sync_caption">Cloud-synced bookmarks, study progress, daily goals &amp; mock test scores</string>
+    <string name="auth_continue_google">Sign in with Google</string>
+    <string name="auth_signing_in">Signing in with Google…</string>
+    <string name="auth_checking_session">Checking your student session…</string>
+    <string name="auth_required_badge">GOOGLE SIGN-IN REQUIRED</string>
+    <string name="auth_campus_badge">ANDHRA UNIVERSITY • ALL UNIVERSITIES</string>
+    <string name="auth_regulation_strip">R23 • R24 • R25 • R26+ Isolated Degree Curriculum</string>
+    <string name="auth_sync_caption">Secured by Firebase Auth • Syncs bookmarks, study goals &amp; mock scores</string>
+    <string name="auth_hero_content_desc">Andhra University coastal campus study illustration</string>
+    <string name="auth_emblem_content_desc">AU Degree Study Hub emblem</string>
+    <string name="auth_dismiss_error">Dismiss error</string>
 
     <string name="search_placeholder">Search courses, subjects, chapters, topics, papers…</string>
     <string name="section_continue_studying">Continue Studying</string>

@@ -4,6 +4,8 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -34,7 +36,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -63,6 +64,8 @@ import com.example.data.firebase.FirestoreStudyRepository
 import com.example.data.firebase.signOutUser
 import com.example.domain.model.UserProfileDoc
 import com.example.presentation.AiTutorViewModel
+import com.example.presentation.AuthGateState
+import com.example.presentation.AuthViewModel
 import com.example.presentation.MockTestViewModel
 import com.example.presentation.StreamUiState
 import com.example.presentation.StudyHubViewModel
@@ -80,7 +83,6 @@ import com.example.ui.theme.AuStudyHubTheme
 import com.example.ui.theme.ThemeMode
 import com.example.ui.theme.ThemePreferenceStore
 import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.launch
 
@@ -136,31 +138,37 @@ private fun AuStudyHubRoot(
     themeMode: ThemeMode,
     onChangeThemeMode: (ThemeMode) -> Unit
 ) {
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    val authViewModel: AuthViewModel = viewModel()
+    val gateState by authViewModel.gateState.collectAsStateWithLifecycle()
 
-    DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
-        }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
-    }
-
-    if (currentUser == null) {
-        AuthScreen(
-            onAuthSuccess = {
-                currentUser = Firebase.auth.currentUser
-            }
-        )
-    } else {
-        val uid = currentUser!!.uid
-        key(uid) {
-            AuthenticatedStudyWorkspace(
-                currentUserId = uid,
-                themeMode = themeMode,
-                onChangeThemeMode = onChangeThemeMode,
-                onSignedOut = { currentUser = null }
+    Crossfade(
+        targetState = gateState is AuthGateState.Authenticated,
+        animationSpec = tween(durationMillis = 280),
+        label = "auth_root_transition"
+    ) { isAuthenticated ->
+        if (!isAuthenticated) {
+            AuthScreen(
+                gateState = gateState,
+                onSilentCheckUnauthenticated = authViewModel::onSilentCheckCompletedUnauthenticated,
+                onSignInStarted = authViewModel::onInteractiveSignInStarted,
+                onSignInSuccess = authViewModel::onInteractiveSignInSuccess,
+                onSignInCancelled = authViewModel::onInteractiveSignInCancelled,
+                onSignInError = authViewModel::onInteractiveSignInError,
+                onDismissError = authViewModel::dismissError
             )
+        } else {
+            val uid = (gateState as? AuthGateState.Authenticated)?.user?.uid
+                ?: Firebase.auth.currentUser?.uid
+            if (!uid.isNullOrBlank()) {
+                key(uid) {
+                    AuthenticatedStudyWorkspace(
+                        currentUserId = uid,
+                        themeMode = themeMode,
+                        onChangeThemeMode = onChangeThemeMode,
+                        onSignedOut = authViewModel::onSignedOut
+                    )
+                }
+            }
         }
     }
 }

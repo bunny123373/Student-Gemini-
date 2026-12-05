@@ -59,3 +59,11 @@ val ErrorDark = Color(0xFFFCA5A5)
 val OnErrorDark = Color(0xFF450A0A)
 val ErrorContainerDark = Color(0xFF7F1D1D)
 val OnErrorContainerDark = Color(0xFFFEE2E2)
+
+// Hero Overlay & Official Google Sign-In Mark Palette
+val HeroScrimDeep = Color(0xFF0A1D3D)
+val GoogleBrandBlue = Color(0xFF4285F4)
+val GoogleBrandRed = Color(0xFFEA4335)
+val GoogleBrandYellow = Color(0xFFFBBC05)
+val GoogleBrandGreen = Color(0xFF34A853)
+
