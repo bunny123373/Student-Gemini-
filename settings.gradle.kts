@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Balu Tools"
+rootProject.name = "AU Degree Study Hub"
 
 include(":app")

@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8" standalone="no"?>
 <resources>
+    <string name="firestore_database_id" translatable="false">ai-studio-android-balutool-f70bdcd4-22b3-4fb1-9cf4-8565ec678c91</string>
     <string name="recaptcha_site_key" translatable="false">6LcpiD8uAAAAAOtw9VSZs1F2YoqsilsABMEHAAzr</string>
 </resources>

@@ -1,6 +1,6 @@
 {
-  "name": "Balu Tools",
-  "description": "Minimalist AI, media, creator, and productivity utility suite for Android.",
+  "name": "AU Degree Study Hub",
+  "description": "All-in-one Android degree study platform for Andhra University and Indian universities with regulation-isolated courses, bilingual English & Telugu notes, offline PDFs, mock tests, and AI tutor.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

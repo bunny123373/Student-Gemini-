@@ -1,0 +1,165 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated student academic profile, university/course/regulation preferences, study progress, and daily goal tracking.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Authenticated Firebase UID matching document ID" },
+        "displayName": { "type": "string", "description": "Student display name" },
+        "email": { "type": "string", "description": "Student email address (owner-isolated PII)" },
+        "photoUrl": { "type": "string", "description": "Optional Google profile photo URL" },
+        "selectedUniversity": { "type": "string", "description": "Active university name (default Andhra University)" },
+        "selectedCourseId": { "type": "string", "description": "Active degree course identifier" },
+        "selectedRegulation": { "type": "string", "enum": ["2023", "2024", "2025", "2026"], "description": "Isolated syllabus regulation year" },
+        "selectedSemester": { "type": "integer", "description": "Active semester (1 to 6)" },
+        "dailyGoalMinutes": { "type": "integer", "description": "Daily study goal target in minutes" },
+        "completedMinutesToday": { "type": "integer", "description": "Minutes studied today" },
+        "streakDays": { "type": "integer", "description": "Consecutive active study days" },
+        "completedTopicIds": { "type": "array", "description": "Bounded list of completed topic IDs" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "displayName", "selectedUniversity", "selectedCourseId", "selectedRegulation", "selectedSemester", "dailyGoalMinutes", "completedMinutesToday", "streakDays", "completedTopicIds", "createdAt", "updatedAt"]
+    },
+    "RecentView": {
+      "title": "RecentView",
+      "description": "Recently viewed study material, syllabus, or question paper record under a student's profile.",
+      "type": "object",
+      "properties": {
+        "itemType": { "type": "string", "enum": ["NOTE", "MATERIAL", "PAPER", "SYLLABUS"] },
+        "itemId": { "type": "string" },
+        "title": { "type": "string" },
+        "subtitle": { "type": "string" },
+        "subjectId": { "type": "string" },
+        "regulation": { "type": "string", "enum": ["2023", "2024", "2025", "2026"] },
+        "viewedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()" }
+      },
+      "required": ["itemType", "itemId", "title", "subtitle", "subjectId", "regulation", "viewedAt"]
+    },
+    "MockAttempt": {
+      "title": "MockAttempt",
+      "description": "Immutable completed mock test score record under a student's profile.",
+      "type": "object",
+      "properties": {
+        "mockTestId": { "type": "string" },
+        "testTitle": { "type": "string" },
+        "subjectId": { "type": "string" },
+        "subjectName": { "type": "string" },
+        "regulation": { "type": "string", "enum": ["2023", "2024", "2025", "2026"] },
+        "semester": { "type": "integer" },
+        "score": { "type": "integer" },
+        "totalQuestions": { "type": "integer" },
+        "durationSeconds": { "type": "integer" },
+        "completedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()" }
+      },
+      "required": ["mockTestId", "testTitle", "subjectId", "subjectName", "regulation", "semester", "score", "totalQuestions", "durationSeconds", "completedAt"]
+    },
+    "Bookmark": {
+      "title": "Bookmark",
+      "description": "Student-owned bookmarked study material, note, syllabus, or question paper.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "itemType": { "type": "string", "enum": ["NOTE", "MATERIAL", "PAPER", "SYLLABUS", "QUESTION"] },
+        "itemId": { "type": "string" },
+        "title": { "type": "string" },
+        "subtitle": { "type": "string" },
+        "subjectId": { "type": "string" },
+        "regulation": { "type": "string", "enum": ["2023", "2024", "2025", "2026"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "itemType", "itemId", "title", "subtitle", "subjectId", "regulation", "createdAt"]
+    },
+    "StudentNote": {
+      "title": "StudentNote",
+      "description": "Bilingual English & Telugu AI-generated or personal study note saved by a student.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "subjectId": { "type": "string" },
+        "subjectName": { "type": "string" },
+        "university": { "type": "string" },
+        "regulation": { "type": "string", "enum": ["2023", "2024", "2025", "2026"] },
+        "semester": { "type": "integer" },
+        "title": { "type": "string" },
+        "englishExplanation": { "type": "string" },
+        "teluguExplanation": { "type": "string" },
+        "shortAnswer": { "type": "string" },
+        "longAnswer": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp set via FieldValue.serverTimestamp()" }
+      },
+      "required": ["userId", "subjectId", "subjectName", "university", "regulation", "semester", "title", "englishExplanation", "teluguExplanation", "shortAnswer", "longAnswer", "createdAt", "updatedAt"]
+    },
+    "CatalogRecord": {
+      "title": "CatalogRecord",
+      "description": "Published read-only academic catalog document scoped by visibility=PUBLIC and regulation.",
+      "type": "object",
+      "properties": {
+        "visibility": { "type": "string", "enum": ["PUBLIC"] },
+        "regulation": { "type": "string", "enum": ["2023", "2024", "2025", "2026"] },
+        "title": { "type": "string" }
+      },
+      "required": ["visibility", "title"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authenticated student academic profile and daily study progress."
+    },
+    "/users/{userId}/recent_views/{viewId}": {
+      "schema": { "$ref": "#/entities/RecentView" },
+      "description": "Recently viewed study materials for Continue Studying."
+    },
+    "/users/{userId}/mock_attempts/{attemptId}": {
+      "schema": { "$ref": "#/entities/MockAttempt" },
+      "description": "Immutable mock exam score history per student."
+    },
+    "/bookmarks/{bookmarkId}": {
+      "schema": { "$ref": "#/entities/Bookmark" },
+      "description": "User-isolated bookmarked notes, papers, and syllabus items."
+    },
+    "/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/StudentNote" },
+      "description": "User-isolated bilingual AI-generated and custom chapter notes."
+    },
+    "/courses/{courseId}": {
+      "schema": { "$ref": "#/entities/CatalogRecord" },
+      "description": "Published AU and selectable university undergraduate degree courses."
+    },
+    "/regulations/{regulationId}": {
+      "schema": { "$ref": "#/entities/CatalogRecord" },
+      "description": "Isolated academic syllabus regulations (2023, 2024, 2025, 2026+)."
+    },
+    "/semesters/{semesterId}": {
+      "schema": { "$ref": "#/entities/CatalogRecord" },
+      "description": "Year 1-3 and Semester 1-6 academic structure records."
+    },
+    "/subjects/{subjectId}": {
+      "schema": { "$ref": "#/entities/CatalogRecord" },
+      "description": "Regulation-locked semester subjects."
+    },
+    "/study_materials/{materialId}": {
+      "schema": { "$ref": "#/entities/CatalogRecord" },
+      "description": "Published chapter study materials and exam preparation guides."
+    },
+    "/question_papers/{paperId}": {
+      "schema": { "$ref": "#/entities/CatalogRecord" },
+      "description": "Published previous semester question papers."
+    },
+    "/syllabus/{syllabusId}": {
+      "schema": { "$ref": "#/entities/CatalogRecord" },
+      "description": "Published regulation-wise official syllabus records."
+    },
+    "/mock_tests/{testId}": {
+      "schema": { "$ref": "#/entities/CatalogRecord" },
+      "description": "Published online mock test metadata."
+    },
+    "/questions/{questionId}": {
+      "schema": { "$ref": "#/entities/CatalogRecord" },
+      "description": "Published MCQ bank questions for mock tests."
+    }
+  }
+}

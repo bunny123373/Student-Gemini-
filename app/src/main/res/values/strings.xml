@@ -1,23 +1,36 @@
 <resources>
-    <string name="app_name">Balu Tools</string>
-    <string name="brand_wordmark">BALU TOOLS</string>
-    <string name="home_greeting">What would you like to create?</string>
-    <string name="search_tools_placeholder">Search 36 AI, media &amp; utility tools…</string>
+    <string name="app_name">AU Degree Study Hub</string>
+    <string name="app_tagline">Andhra University &amp; All-University Degree Companion</string>
     <string name="nav_home">Home</string>
-    <string name="nav_explore">Explore</string>
-    <string name="nav_favorites">Favorites</string>
-    <string name="nav_history">History</string>
-    <string name="nav_settings">Settings</string>
-    <string name="section_quick_actions">Quick Actions</string>
-    <string name="section_ai_tools">AI Tools</string>
-    <string name="section_media_tools">Media Tools</string>
-    <string name="section_creator_tools">Creator Tools</string>
-    <string name="section_productivity_tools">Productivity Tools</string>
-    <string name="action_copy">Copy</string>
+    <string name="nav_courses">Courses</string>
+    <string name="nav_papers">Papers</string>
+    <string name="nav_mock_tests">Mock Tests</string>
+    <string name="nav_profile">Profile</string>
+
+    <string name="auth_welcome_title">AU Degree Study Hub</string>
+    <string name="auth_welcome_subtitle">Semester notes in English &amp; Telugu, regulation-isolated syllabus, previous question paper PDFs, timed mock tests, and AI study support.</string>
+    <string name="auth_continue_google">Continue with Google</string>
+    <string name="auth_signing_in">Signing in…</string>
+    <string name="auth_sync_caption">Cloud-synced bookmarks, study progress, daily goals &amp; mock test scores</string>
+
+    <string name="search_placeholder">Search courses, subjects, chapters, topics, papers…</string>
+    <string name="section_continue_studying">Continue Studying</string>
+    <string name="section_semester_shortcuts">Semester Shortcuts</string>
+    <string name="section_latest_materials">Latest Study Materials</string>
+    <string name="section_important_questions">Important Exam Questions</string>
+    <string name="section_recent_papers">Recently Uploaded Papers</string>
+
     <string name="action_share">Share</string>
-    <string name="action_save">Save</string>
+    <string name="action_bookmark">Bookmark</string>
+    <string name="action_bookmarked">Saved</string>
+    <string name="action_download_pdf">Download PDF</string>
+    <string name="action_view_pdf">View PDF</string>
+    <string name="action_offline_ready">Offline Ready</string>
+    <string name="action_start_test">Start Mock Test</string>
+    <string name="action_submit_test">Submit Exam</string>
     <string name="action_retry">Retry</string>
-    <string name="action_clear">Clear</string>
-    <string name="action_generate">Generate</string>
+    <string name="action_sign_out">Sign Out</string>
+    <string name="action_ask_ai">Ask Bilingual AI Tutor</string>
+    <string name="action_generate_ai_notes">Generate AI Notes</string>
     <string name="app_version_label">1.0.0</string>
 </resources>

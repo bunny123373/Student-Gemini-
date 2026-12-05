@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_balu_logo"
+        android:drawable="@drawable/au_study_icon_1796475473662"
         android:gravity="center" />
 </layer-list>

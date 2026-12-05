@@ -2,12 +2,9 @@ package com.example
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
-import com.example.core.FormatUtils
-import com.example.domain.model.ToolCatalog
-import com.example.domain.model.ToolIds
-import com.example.services.ProductivityService
+import com.example.data.catalog.AuAcademicCatalog
+import com.example.domain.model.RegulationYear
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -19,46 +16,45 @@ import org.robolectric.annotation.Config
 class ExampleRobolectricTest {
 
     @Test
-    fun `app name matches Balu Tools`() {
+    fun `app name matches AU Degree Study Hub`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        assertEquals("Balu Tools", context.getString(R.string.app_name))
+        assertEquals("AU Degree Study Hub", context.getString(R.string.app_name))
     }
 
     @Test
-    fun `tool catalog contains all core tools and search works`() {
-        assertTrue(ToolCatalog.allTools.size >= 35)
-        assertEquals(4, ToolCatalog.quickActions.size)
-        val results = ToolCatalog.search("compressor")
-        assertTrue(results.any { it.id == ToolIds.IMAGE_COMPRESSOR })
-        assertTrue(results.any { it.id == ToolIds.VIDEO_COMPRESSOR })
+    fun `catalog supports Andhra University plus all universities and all AU courses`() {
+        assertEquals("Andhra University (AU)", AuAcademicCatalog.universities.first().name)
+        assertTrue(AuAcademicCatalog.universities.size >= 8)
+        assertEquals(7, AuAcademicCatalog.courses.size)
+        val courseIds = AuAcademicCatalog.courses.map { it.id }.toSet()
+        assertTrue("bcom_gen" in courseIds)
+        assertTrue("bcom_ca" in courseIds)
+        assertTrue("bsc_all" in courseIds)
+        assertTrue("ba_all" in courseIds)
+        assertTrue("bba" in courseIds)
+        assertTrue("bca" in courseIds)
+        assertTrue("other_ug" in courseIds)
     }
 
     @Test
-    fun `productivity utilities evaluate math, generate qr, build srt, and generate passwords`() {
-        val mathResult = ProductivityService.evaluateExpression("(12 + 8) × 3 ÷ 5")
-        assertEquals(12.0, mathResult, 0.0001)
+    fun `syllabus regulations are strictly isolated and never mixed`() {
+        val r23Subjects = AuAcademicCatalog.getSubjects(RegulationYear.R2023.code, "bcom_gen")
+        val r25Subjects = AuAcademicCatalog.getSubjects(RegulationYear.R2025.code, "bcom_gen")
 
-        val qrBitmap = ProductivityService.generateQrCode("https://balutools.app", sizePx = 256)
-        assertNotNull(qrBitmap)
-        assertEquals(256, qrBitmap.width)
+        assertTrue(r23Subjects.isNotEmpty())
+        assertTrue(r25Subjects.isNotEmpty())
+        assertTrue(r23Subjects.all { it.regulation == "2023" && it.code.contains("R23") })
+        assertTrue(r25Subjects.all { it.regulation == "2025" && it.code.contains("R25") })
+        assertTrue(r23Subjects.map { it.id }.intersect(r25Subjects.map { it.id }.toSet()).isEmpty())
+    }
 
-        val srt = ProductivityService.generateSrtSubtitles(
-            script = "Minimalist productivity tools designed for speed and clarity",
-            wordsPerCue = 4,
-            wordsPerMinute = 150
+    @Test
+    fun `global search finds bilingual subjects and previous question papers`() {
+        val results = AuAcademicCatalog.globalSearch(
+            query = "Accounting",
+            regulationFilter = "2024"
         )
-        assertTrue(srt.contains("00:00:00,000 -->"))
-
-        val pwd = ProductivityService.generatePassword(
-            length = 20,
-            includeUpper = true,
-            includeLower = true,
-            includeNumbers = true,
-            includeSymbols = true,
-            excludeAmbiguous = true
-        )
-        assertEquals(20, pwd.password.length)
-        assertTrue(pwd.entropyBits > 80.0)
-        assertEquals("dQw4w9WgXcQ", FormatUtils.extractYouTubeVideoId("https://youtu.be/dQw4w9WgXcQ"))
+        assertTrue(results.any { it.type == "SUBJECT" && it.regulation == "2024" })
+        assertTrue(results.any { it.type == "PAPER" && it.regulation == "2024" })
     }
 }

@@ -1,61 +1,85 @@
 package com.example
 
-import com.example.core.FormatUtils
-import com.example.domain.model.ToolCatalog
-import com.example.services.ProductivityService
+import com.example.data.catalog.AuAcademicCatalog
+import com.example.domain.model.RegulationYear
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ExampleUnitTest {
 
     @Test
-    fun toolCatalog_containsAllToolsAndQuickActions() {
-        assertTrue(ToolCatalog.allTools.size >= 35)
-        assertEquals(4, ToolCatalog.quickActions.size)
-        assertTrue(ToolCatalog.search("compress").isNotEmpty())
-        assertTrue(ToolCatalog.search("youtube").isNotEmpty())
+    fun allSevenDegreeCoursesAndUniversitiesExist() {
+        assertEquals(7, AuAcademicCatalog.courses.size)
+        assertTrue(AuAcademicCatalog.universities.any { it.id == "au" && it.shortName == "AU" })
+        assertTrue(AuAcademicCatalog.universities.size >= 9)
     }
 
     @Test
-    fun formatUtils_extractsYouTubeIdsAndFormatsBytes() {
-        assertEquals("dQw4w9WgXcQ", FormatUtils.extractYouTubeVideoId("https://youtu.be/dQw4w9WgXcQ"))
-        assertEquals("dQw4w9WgXcQ", FormatUtils.extractYouTubeVideoId("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=12s"))
-        assertEquals("dQw4w9WgXcQ", FormatUtils.extractYouTubeVideoId("https://youtube.com/shorts/dQw4w9WgXcQ"))
-        assertEquals("1.00 MB", FormatUtils.formatBytes(1024L * 1024L))
-        assertEquals("00:01:05,250", FormatUtils.formatSrtTimestamp(65_250L))
-    }
-
-    @Test
-    fun productivityService_evaluatesMathAndConvertsUnits() {
-        assertEquals(14.0, ProductivityService.evaluateExpression("2 + 3 * 4"), 0.0001)
-        assertEquals(20.0, ProductivityService.evaluateExpression("(2 + 3) * 4"), 0.0001)
-        assertEquals(3.0, ProductivityService.evaluateExpression("sqrt(9)"), 0.0001)
-
-        val tempUnits = ProductivityService.UnitCategory.TEMPERATURE.units
-        val f = ProductivityService.convertUnit(
-            ProductivityService.UnitCategory.TEMPERATURE,
-            100.0,
-            tempUnits[0], // C
-            tempUnits[1]  // F
+    fun regulationIsolationNeverMixesSubjectsOrPapers() {
+        val reg2023Subjects = AuAcademicCatalog.getSubjects(
+            regulation = RegulationYear.R2023.code,
+            courseId = "bcom_gen",
+            semester = 1
         )
-        assertEquals(212.0, f, 0.0001)
+        val reg2025Subjects = AuAcademicCatalog.getSubjects(
+            regulation = RegulationYear.R2025.code,
+            courseId = "bcom_gen",
+            semester = 1
+        )
+        assertTrue(reg2023Subjects.isNotEmpty())
+        assertTrue(reg2025Subjects.isNotEmpty())
+        assertTrue(reg2023Subjects.all { it.regulation == "2023" })
+        assertTrue(reg2025Subjects.all { it.regulation == "2025" })
+        assertFalse(reg2023Subjects.any { it.regulation == "2025" })
+
+        val papers2024 = AuAcademicCatalog.getQuestionPapers(
+            regulation = RegulationYear.R2024.code,
+            courseId = "bsc_all",
+            semester = 3
+        )
+        assertTrue(papers2024.isNotEmpty())
+        assertTrue(papers2024.all { it.regulation == "2024" })
     }
 
     @Test
-    fun productivityService_generatesPasswordsAndSrt() {
-        val pw = ProductivityService.generatePassword(20, true, true, true, true, true)
-        assertEquals(20, pw.password.length)
-        assertTrue(pw.entropyBits > 90.0)
+    fun everySubjectContainsBilingualChaptersExamAnswersAndSyllabus() {
+        val subject = AuAcademicCatalog.getSubjects(
+            regulation = RegulationYear.R2025.code,
+            courseId = "bca",
+            semester = 2
+        ).first()
+        assertTrue(subject.chapters.isNotEmpty())
+        assertTrue(subject.chapters.all { it.englishExplanation.isNotBlank() && it.teluguExplanation.isNotBlank() })
+        assertTrue(subject.chapters.any { it.shortAnswers.isNotEmpty() && it.longAnswers.isNotEmpty() })
+        assertTrue(subject.chapters.any { it.definitions.isNotEmpty() })
+        assertEquals(5, subject.syllabus.units.size)
+    }
 
-        val srt = ProductivityService.generateSrtSubtitles(
-            "Hello everyone welcome back to our minimalist productivity video today",
-            wordsPerCue = 5,
-            wordsPerMinute = 150
+    @Test
+    fun globalSearchRespectsRegulationAndFindsSubjectsAndPapers() {
+        val results = AuAcademicCatalog.globalSearch(
+            query = "Accounting",
+            regulationFilter = RegulationYear.R2025.code
         )
-        assertTrue(srt.contains("00:00:00,000 -->"))
-        assertTrue(srt.contains("Hello everyone welcome back to"))
-        assertNotNull(ProductivityService.formatLyricsLocal("hello world\n\nchorus line", true, true, false))
+        assertTrue(results.isNotEmpty())
+        assertTrue(results.all { it.regulation == "2025" })
+    }
+
+    @Test
+    fun mockTestsExistForAllCoursesAndContainValidMcqs() {
+        val tests = AuAcademicCatalog.getMockTests(
+            regulation = RegulationYear.R2025.code,
+            courseId = "ba_all",
+            semester = 1
+        )
+        assertTrue(tests.isNotEmpty())
+        assertTrue(tests.all { test ->
+            test.questions.isNotEmpty() && test.questions.all { q ->
+                q.options.size == 4 && q.correctIndex in 0..3 &&
+                    q.explanationEnglish.isNotBlank() && q.explanationTelugu.isNotBlank()
+            }
+        })
     }
 }

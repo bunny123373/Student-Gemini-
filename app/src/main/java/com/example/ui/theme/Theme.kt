@@ -1,6 +1,6 @@
 package com.example.ui.theme
 
-import android.app.Activity
+import android.content.Context
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -8,104 +8,112 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
-import androidx.core.view.WindowCompat
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
-private val BaluLightColorScheme = lightColorScheme(
-    primary = GeminiBlueLight,
-    onPrimary = Color.White,
-    primaryContainer = GeminiBlueContainerLight,
-    onPrimaryContainer = Color(0xFF041E49),
-    secondary = LightTextSecondary,
-    onSecondary = Color.White,
-    secondaryContainer = LightSurfaceSubtle,
-    onSecondaryContainer = LightTextPrimary,
-    tertiary = GeminiIndigoAccent,
-    onTertiary = Color.White,
-    background = LightBackground,
-    onBackground = LightTextPrimary,
-    surface = LightSurface,
-    onSurface = LightTextPrimary,
-    surfaceVariant = LightSurfaceSubtle,
-    onSurfaceVariant = LightTextSecondary,
-    surfaceContainerLowest = LightBackground,
-    surfaceContainerLow = LightSurfaceElevated,
-    surfaceContainer = LightSurface,
-    surfaceContainerHigh = LightSurfaceSubtle,
-    surfaceContainerHighest = LightBorder,
-    outline = LightBorderStrong,
-    outlineVariant = LightBorder,
-    error = ErrorRed,
-    onError = Color.White,
-    errorContainer = ErrorRedContainer,
-    onErrorContainer = ErrorRed
+enum class ThemeMode(val label: String) {
+    SYSTEM("System"),
+    LIGHT("Light"),
+    DARK("Dark")
+}
+
+private val Context.themeDataStore by preferencesDataStore(name = "au_study_hub_theme_prefs")
+
+class ThemePreferenceStore(private val context: Context) {
+    private val themeModeKey = stringPreferencesKey("theme_mode")
+
+    val themeModeFlow: Flow<ThemeMode> = context.themeDataStore.data.map { prefs ->
+        val raw = prefs[themeModeKey] ?: ThemeMode.SYSTEM.name
+        ThemeMode.entries.firstOrNull { it.name == raw } ?: ThemeMode.SYSTEM
+    }
+
+    suspend fun setThemeMode(mode: ThemeMode) {
+        context.themeDataStore.edit { prefs ->
+            prefs[themeModeKey] = mode.name
+        }
+    }
+}
+
+private val AuLightColorScheme = lightColorScheme(
+    primary = IndigoPrimaryLight,
+    onPrimary = OnIndigoPrimaryLight,
+    primaryContainer = IndigoContainerLight,
+    onPrimaryContainer = OnIndigoContainerLight,
+    secondary = TealSecondaryLight,
+    onSecondary = OnTealSecondaryLight,
+    secondaryContainer = TealContainerLight,
+    onSecondaryContainer = OnTealContainerLight,
+    tertiary = MarigoldTertiaryLight,
+    onTertiary = OnMarigoldTertiaryLight,
+    tertiaryContainer = MarigoldContainerLight,
+    onTertiaryContainer = OnMarigoldTertiaryContainerLight,
+    background = WarmIvoryBackground,
+    onBackground = WarmIvoryOnBackground,
+    surface = PaperSurfaceLight,
+    onSurface = WarmIvoryOnBackground,
+    surfaceVariant = SurfaceVariantLight,
+    onSurfaceVariant = OnSurfaceVariantLight,
+    outline = OutlineLight,
+    outlineVariant = OutlineVariantLight,
+    error = ErrorLight,
+    onError = OnErrorLight,
+    errorContainer = ErrorContainerLight,
+    onErrorContainer = OnErrorContainerLight
 )
 
-private val BaluDarkColorScheme = darkColorScheme(
-    primary = GeminiBlueDark,
-    onPrimary = Color(0xFF062E6F),
-    primaryContainer = GeminiBlueContainerDark,
-    onPrimaryContainer = Color(0xFFD3E3FD),
-    secondary = DarkTextSecondary,
-    onSecondary = Color(0xFF131314),
-    secondaryContainer = DarkSurfaceSubtle,
-    onSecondaryContainer = DarkTextPrimary,
-    tertiary = Color(0xFFC5B4FF),
-    onTertiary = Color(0xFF1E1B4B),
-    background = DarkBackground,
-    onBackground = DarkTextPrimary,
-    surface = DarkSurface,
-    onSurface = DarkTextPrimary,
-    surfaceVariant = DarkSurfaceSubtle,
-    onSurfaceVariant = DarkTextSecondary,
-    surfaceContainerLowest = DarkBackground,
-    surfaceContainerLow = DarkSurface,
-    surfaceContainer = DarkSurfaceElevated,
-    surfaceContainerHigh = DarkSurfaceSubtle,
-    surfaceContainerHighest = DarkBorderStrong,
-    outline = DarkBorderStrong,
-    outlineVariant = DarkBorder,
-    error = DarkErrorRed,
-    onError = Color(0xFF4B1917),
-    errorContainer = DarkErrorContainer,
-    onErrorContainer = Color(0xFFFAD2CF)
+private val AuDarkColorScheme = darkColorScheme(
+    primary = IndigoPrimaryDark,
+    onPrimary = OnIndigoPrimaryDark,
+    primaryContainer = IndigoContainerDark,
+    onPrimaryContainer = OnIndigoContainerDark,
+    secondary = TealSecondaryDark,
+    onSecondary = OnTealSecondaryDark,
+    secondaryContainer = TealContainerDark,
+    onSecondaryContainer = OnTealContainerDark,
+    tertiary = MarigoldTertiaryDark,
+    onTertiary = OnMarigoldTertiaryDark,
+    tertiaryContainer = MarigoldContainerDark,
+    onTertiaryContainer = OnMarigoldTertiaryContainerDark,
+    background = DeepSlateBackground,
+    onBackground = DeepSlateOnBackground,
+    surface = DeepSlateSurface,
+    onSurface = DeepSlateOnBackground,
+    surfaceVariant = DeepSlateSurfaceVariant,
+    onSurfaceVariant = DeepSlateOnSurfaceVariant,
+    outline = OutlineDark,
+    outlineVariant = OutlineVariantDark,
+    error = ErrorDark,
+    onError = OnErrorDark,
+    errorContainer = ErrorContainerDark,
+    onErrorContainer = OnErrorContainerDark
 )
 
-val BaluShapes = Shapes(
-    extraSmall = RoundedCornerShape(10.dp),
-    small = RoundedCornerShape(14.dp),
-    medium = RoundedCornerShape(20.dp),
-    large = RoundedCornerShape(24.dp),
+val AuShapes = Shapes(
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(22.dp),
     extraLarge = RoundedCornerShape(28.dp)
 )
 
 @Composable
-fun BaluToolsTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+fun AuStudyHubTheme(
+    themeMode: ThemeMode = ThemeMode.SYSTEM,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = if (darkTheme) BaluDarkColorScheme else BaluLightColorScheme
-
-    val view = LocalView.current
-    if (!view.isInEditMode) {
-        SideEffect {
-            val window = (view.context as? Activity)?.window
-            if (window != null) {
-                WindowCompat.getInsetsController(window, view).apply {
-                    isAppearanceLightStatusBars = !darkTheme
-                    isAppearanceLightNavigationBars = !darkTheme
-                }
-            }
-        }
+    val isDark = when (themeMode) {
+        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
     }
 
     MaterialTheme(
-        colorScheme = colorScheme,
-        typography = BaluTypography,
-        shapes = BaluShapes,
+        colorScheme = if (isDark) AuDarkColorScheme else AuLightColorScheme,
+        typography = AppTypography,
+        shapes = AuShapes,
         content = content
     )
 }

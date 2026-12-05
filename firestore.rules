@@ -1,0 +1,313 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core helper primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRegulation(reg) {
+      return reg is string && reg in ['2023', '2024', '2025', '2026'];
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidStringList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is string);
+    }
+
+    // --- Validation Blueprints ---
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId == request.auth.uid && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+             (!('email' in data) || data.email == null || (data.email is string && data.email.size() <= 200)) &&
+             (!('photoUrl' in data) || data.photoUrl == null || (data.photoUrl is string && data.photoUrl.size() <= 500)) &&
+             data.selectedUniversity is string && data.selectedUniversity.size() >= 1 && data.selectedUniversity.size() <= 120 &&
+             data.selectedCourseId is string && data.selectedCourseId.size() >= 1 && data.selectedCourseId.size() <= 80 &&
+             isValidRegulation(data.selectedRegulation) &&
+             data.selectedSemester is int && data.selectedSemester >= 1 && data.selectedSemester <= 6 &&
+             data.dailyGoalMinutes is int && data.dailyGoalMinutes >= 5 && data.dailyGoalMinutes <= 600 &&
+             data.completedMinutesToday is int && data.completedMinutesToday >= 0 && data.completedMinutesToday <= 1440 &&
+             data.streakDays is int && data.streakDays >= 0 && data.streakDays <= 3650 &&
+             isValidStringList(data.completedTopicIds, 500) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRecentView(data) {
+      return data.itemType is string && data.itemType in ['NOTE', 'MATERIAL', 'PAPER', 'SYLLABUS'] &&
+             data.itemId is string && data.itemId.size() >= 1 && data.itemId.size() <= 128 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             data.subtitle is string && data.subtitle.size() <= 250 &&
+             data.subjectId is string && data.subjectId.size() >= 1 && data.subjectId.size() <= 128 &&
+             isValidRegulation(data.regulation) &&
+             isValidTimestamp(data.viewedAt);
+    }
+
+    function isValidMockAttempt(data) {
+      return data.mockTestId is string && data.mockTestId.size() >= 1 && data.mockTestId.size() <= 128 &&
+             data.testTitle is string && data.testTitle.size() >= 1 && data.testTitle.size() <= 200 &&
+             data.subjectId is string && data.subjectId.size() >= 1 && data.subjectId.size() <= 128 &&
+             data.subjectName is string && data.subjectName.size() >= 1 && data.subjectName.size() <= 160 &&
+             isValidRegulation(data.regulation) &&
+             data.semester is int && data.semester >= 1 && data.semester <= 6 &&
+             data.score is int && data.score >= 0 && data.score <= data.totalQuestions &&
+             data.totalQuestions is int && data.totalQuestions >= 1 && data.totalQuestions <= 200 &&
+             data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 18000 &&
+             isValidTimestamp(data.completedAt);
+    }
+
+    function isValidBookmark(data) {
+      return data.userId is string && data.userId == request.auth.uid && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.itemType is string && data.itemType in ['NOTE', 'MATERIAL', 'PAPER', 'SYLLABUS', 'QUESTION'] &&
+             data.itemId is string && data.itemId.size() >= 1 && data.itemId.size() <= 128 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             data.subtitle is string && data.subtitle.size() <= 250 &&
+             data.subjectId is string && data.subjectId.size() >= 1 && data.subjectId.size() <= 128 &&
+             isValidRegulation(data.regulation) &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidStudentNote(data) {
+      return data.userId is string && data.userId == request.auth.uid && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.subjectId is string && data.subjectId.size() >= 1 && data.subjectId.size() <= 128 &&
+             data.subjectName is string && data.subjectName.size() >= 1 && data.subjectName.size() <= 160 &&
+             data.university is string && data.university.size() >= 1 && data.university.size() <= 120 &&
+             isValidRegulation(data.regulation) &&
+             data.semester is int && data.semester >= 1 && data.semester <= 6 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             data.englishExplanation is string && data.englishExplanation.size() >= 1 && data.englishExplanation.size() <= 12000 &&
+             data.teluguExplanation is string && data.teluguExplanation.size() <= 12000 &&
+             data.shortAnswer is string && data.shortAnswer.size() <= 4000 &&
+             data.longAnswer is string && data.longAnswer.size() <= 12000 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // --- 1. Users & Subcollections (Strict UID Isolation) ---
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'displayName', 'selectedUniversity', 'selectedCourseId',
+                         'selectedRegulation', 'selectedSemester', 'dailyGoalMinutes',
+                         'completedMinutesToday', 'streakDays', 'completedTopicIds',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'email', 'photoUrl',
+                         'selectedUniversity', 'selectedCourseId', 'selectedRegulation',
+                         'selectedSemester', 'dailyGoalMinutes', 'completedMinutesToday',
+                         'streakDays', 'completedTopicIds', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Action 1: Update academic preferences (university / course / regulation / semester)
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'displayName', 'email', 'photoUrl',
+                           'selectedUniversity', 'selectedCourseId', 'selectedRegulation',
+                           'selectedSemester', 'updatedAt'
+                         ]) ||
+                         // Action 2: Update study progress & daily goal metrics
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'dailyGoalMinutes', 'completedMinutesToday', 'streakDays',
+                           'completedTopicIds', 'updatedAt'
+                         ])
+                       );
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Recently viewed study items
+      match /recent_views/{viewId} {
+        allow get: if isOwner(userId) && isValidId(viewId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(viewId) &&
+                         incoming().keys().hasAll(['itemType', 'itemId', 'title', 'subtitle', 'subjectId', 'regulation', 'viewedAt']) &&
+                         incoming().keys().hasOnly(['itemType', 'itemId', 'title', 'subtitle', 'subjectId', 'regulation', 'viewedAt']) &&
+                         isValidRecentView(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(viewId) &&
+                         isValidRecentView(incoming()) &&
+                         incoming().itemId == existing().itemId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subtitle', 'viewedAt']);
+
+        allow delete: if isOwner(userId) && isValidId(viewId);
+      }
+
+      // Immutable mock exam score history
+      match /mock_attempts/{attemptId} {
+        allow get: if isOwner(userId) && isValidId(attemptId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(attemptId) &&
+                         incoming().keys().hasAll([
+                           'mockTestId', 'testTitle', 'subjectId', 'subjectName',
+                           'regulation', 'semester', 'score', 'totalQuestions',
+                           'durationSeconds', 'completedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'mockTestId', 'testTitle', 'subjectId', 'subjectName',
+                           'regulation', 'semester', 'score', 'totalQuestions',
+                           'durationSeconds', 'completedAt'
+                         ]) &&
+                         isValidMockAttempt(incoming());
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(attemptId);
+      }
+    }
+
+    // --- 2. Bookmarks (Top-Level, Strict UID Query-Enforced Isolation) ---
+
+    match /bookmarks/{bookmarkId} {
+      allow get: if isSignedIn() && isValidId(bookmarkId) && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+                       isValidId(bookmarkId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'itemType', 'itemId', 'title', 'subtitle',
+                         'subjectId', 'regulation', 'createdAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'itemType', 'itemId', 'title', 'subtitle',
+                         'subjectId', 'regulation', 'createdAt'
+                       ]) &&
+                       isValidBookmark(incoming());
+
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(bookmarkId) && existing().userId == request.auth.uid;
+    }
+
+    // --- 3. Student Bilingual & AI-Generated Notes (Top-Level, Strict UID Isolation) ---
+
+    match /notes/{noteId} {
+      allow get: if isSignedIn() && isValidId(noteId) && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && existing().userId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+                       isValidId(noteId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'subjectId', 'subjectName', 'university',
+                         'regulation', 'semester', 'title', 'englishExplanation',
+                         'teluguExplanation', 'shortAnswer', 'longAnswer',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'subjectId', 'subjectName', 'university',
+                         'regulation', 'semester', 'title', 'englishExplanation',
+                         'teluguExplanation', 'shortAnswer', 'longAnswer',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidStudentNote(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(noteId) &&
+                       isValidStudentNote(incoming()) &&
+                       existing().userId == request.auth.uid &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'title', 'englishExplanation', 'teluguExplanation',
+                         'shortAnswer', 'longAnswer', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() && isValidId(noteId) && existing().userId == request.auth.uid;
+    }
+
+    // --- 4. Published Academic Catalog Collections (Query-Enforced PUBLIC Read, Immutable from Client) ---
+
+    match /courses/{courseId} {
+      allow get: if isSignedIn() && isValidId(courseId) && existing().visibility == 'PUBLIC';
+      allow list: if isSignedIn() && existing().visibility == 'PUBLIC';
+      allow write: if false;
+    }
+
+    match /regulations/{regulationId} {
+      allow get: if isSignedIn() && isValidId(regulationId) && existing().visibility == 'PUBLIC';
+      allow list: if isSignedIn() && existing().visibility == 'PUBLIC';
+      allow write: if false;
+    }
+
+    match /semesters/{semesterId} {
+      allow get: if isSignedIn() && isValidId(semesterId) && existing().visibility == 'PUBLIC';
+      allow list: if isSignedIn() && existing().visibility == 'PUBLIC';
+      allow write: if false;
+    }
+
+    match /subjects/{subjectId} {
+      allow get: if isSignedIn() && isValidId(subjectId) && existing().visibility == 'PUBLIC';
+      allow list: if isSignedIn() && existing().visibility == 'PUBLIC';
+      allow write: if false;
+    }
+
+    match /study_materials/{materialId} {
+      allow get: if isSignedIn() && isValidId(materialId) && existing().visibility == 'PUBLIC';
+      allow list: if isSignedIn() && existing().visibility == 'PUBLIC';
+      allow write: if false;
+    }
+
+    match /question_papers/{paperId} {
+      allow get: if isSignedIn() && isValidId(paperId) && existing().visibility == 'PUBLIC';
+      allow list: if isSignedIn() && existing().visibility == 'PUBLIC';
+      allow write: if false;
+    }
+
+    match /syllabus/{syllabusId} {
+      allow get: if isSignedIn() && isValidId(syllabusId) && existing().visibility == 'PUBLIC';
+      allow list: if isSignedIn() && existing().visibility == 'PUBLIC';
+      allow write: if false;
+    }
+
+    match /mock_tests/{testId} {
+      allow get: if isSignedIn() && isValidId(testId) && existing().visibility == 'PUBLIC';
+      allow list: if isSignedIn() && existing().visibility == 'PUBLIC';
+      allow write: if false;
+    }
+
+    match /questions/{questionId} {
+      allow get: if isSignedIn() && isValidId(questionId) && existing().visibility == 'PUBLIC';
+      allow list: if isSignedIn() && existing().visibility == 'PUBLIC';
+      allow write: if false;
+    }
+  }
+}
